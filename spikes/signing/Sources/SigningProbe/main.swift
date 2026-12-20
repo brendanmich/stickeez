@@ -6,7 +6,7 @@ import Automerge
 import Foundation
 import Security
 
-let buildStamp = "v5-clt" // replaced per build
+let buildStamp = "v6" // replaced per build
 
 func arg(_ name: String) -> String? {
     let a = CommandLine.arguments

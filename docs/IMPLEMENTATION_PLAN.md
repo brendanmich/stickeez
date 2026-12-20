@@ -74,9 +74,10 @@ What this means for the design:
 2. **Writing is the hard part.** Stickies keeps notes in memory and does not reload from disk
    while it runs. If we write files under a running Stickies, it overwrites them and won't show our
    changes. It has practically no AppleScript support.
-3. **Permissions.** Reading the Stickies container is protected by macOS app-data protection:
-   a pending consent blocks `open()` for minutes (ADR 0001, finding 8). Setup therefore asks for
-   **Full Disk Access** explicitly. Writing into the live app needs **Accessibility**.
+3. **Permissions.** Reading the Stickies container needs a one-time "access data from other
+   apps" consent. It survives rebuilds, but a pending prompt blocks `open()` for minutes (ADR
+   0001, finding 8). Onboarding triggers it deliberately; if the user declines, the fallback is
+   Full Disk Access. Writing into the live app needs **Accessibility**.
 
 Points 2 and 3 are why the Mac side has to be a native helper.
 
@@ -739,7 +740,7 @@ same step definitions so they can't drift apart.
      System Settings → Privacy & Security → Accessibility and turn on Stickeez. Tell me when it's
      done."* The assistant then re-runs `stickeez doctor --json` to confirm.
 4. **Human-only checkpoints**, marked clearly:
-   - Granting Full Disk Access and Accessibility.
+   - Clicking **Allow** on the "access data from other apps" prompt (Full Disk Access only as a fallback), and granting Accessibility.
    - Running any `[sudo]` command, which the human pastes into their own Terminal. An assistant's shell can't answer a `sudo` password prompt.
    - Opening the admin setup URL and choosing a password.
    - Creating or joining the account in the Mac agent, and saving the recovery key.

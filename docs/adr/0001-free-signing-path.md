@@ -38,7 +38,7 @@ Automerge round-trip.
 | 5 | Is stale permission detectable? | **Yes.** An ad-hoc build with the same bundle ID got `axTrusted = false` while System Settings still showed the switch on. The self-signed build was still trusted afterwards, so the ad-hoc run didn't disturb the grant. `AXIsProcessTrusted()` is a reliable signal for `PermissionDoctor`. |
 | 6 | Do Keychain items survive a rebuild? | **No.** v1 wrote and read an item in the login keychain silently. v2 (same designated requirement, new cdhash) got **`errSecAuthFailed` (-25293)** with UI disabled. With no Apple-issued Team ID, the item's partition is bound to the build that created it. |
 | 7 | Does `kSecUseKeychain` target a custom keychain? | **No** (with `SecItemAdd` on macOS 26): the item went to the login keychain. Don't rely on it. |
-| 8 | Does reading the Stickies container need a permission? | **Yes, it is protected.** Builds v1–v4 listed it with no prompt, which we can't fully explain, and the terminal (no FDA) can read it, probably because of an earlier grant. But the clean Command Line Tools build (v5) **blocked inside `open()` for about 9 minutes** waiting on the "access data from other apps" consent, then failed with `EPERM` (`NSFileReadUnknownError` 256). macOS app-data protection does cover the Stickies container. |
+| 8 | Does reading the Stickies container need a permission? | **Yes, a one-time consent, and it survives rebuilds.** The clean build (v5) **blocked inside `open()` for about 9 minutes** on the "SigningProbe would like to access data from other apps" prompt. The user clicked Allow, but that in-flight read still failed (`EPERM`, `NSFileReadUnknownError` 256). The next launch of the same build read fine, and **so did a rebuild (v6, new cdhash)**. An ad-hoc build with the same bundle ID could also read, so this consent seems to be remembered by bundle ID rather than strictly by signature. v1–v4 read with no prompt at all, which is still unexplained (a cached decision?). |
 | 9 | Does the Automerge binary target work in a hardened-runtime, self-signed app? | **Yes.** It is linked statically, with no library-validation problems. |
 | 10 | Can it be built with Command Line Tools only? | **Yes.** Command Line Tools 26.6 (Swift 6.3.3) built, linked `automerge-swift` and signed the probe, with no Xcode needed. The first failures (with both 16.4 and 26.6) had one root cause: **two orphaned `PackageDescription.swiftmodule/*.private.swiftinterface` files from Swift 5.10 (Feb 2024)** that no installed package owned. The compiler preferred them over the current interface, so every manifest failed to link. A clean copy of `ManifestAPI` linked fine, which confirmed it. Fixed by moving the files aside (needs `sudo`). Upgrading the Command Line Tools doesn't remove files the package doesn't own. |
 
@@ -61,12 +61,15 @@ Automerge round-trip.
      device) or with the recovery key. No data is lost, because the notes are on the server and
      in Stickies.
 4. **Permissions:**
-   - Setup asks the human to grant **Full Disk Access** explicitly, up front. It's a
-     predictable, persistent grant tied to the designated requirement. Don't rely on the
-     "access data from other apps" consent prompt.
+   - **Stickies data:** during onboarding, the agent **deliberately triggers** the "access data
+     from other apps" prompt, by reading on a background thread, while its window says *"Click
+     Allow on the next dialog"*. The grant survives rebuilds. If the user clicks Don't Allow, the
+     prompt doesn't come back, so the fallback is to grant **Full Disk Access** in System
+     Settings (guided).
    - **The agent must never touch the Stickies container on the main thread or the sync path
      until access is confirmed.** `PermissionDoctor` does the test read on a background thread
-     with a timeout of a few seconds, because a pending consent blocks `open()` for minutes.
+     with a timeout of a few seconds, because a pending consent blocks `open()` for minutes, and
+     a read during that window fails even if the user clicks Allow. After a grant, retry the read.
    - Accessibility is detected with `AXIsProcessTrusted()`.
 5. **Toolchain:**
    - Command Line Tools are enough; full Xcode is not required.
@@ -87,6 +90,6 @@ Automerge round-trip.
 ## Follow-ups
 
 - Implement and test the handoff (export by the old build → import by the new build) in Phase 2.
-- Re-check finding 8 on a fresh macOS user account, to explain why v1–v4 weren't prompted, and
-  check that a Full Disk Access grant survives a rebuild the way Accessibility does.
+- Re-check finding 8 on a fresh macOS user account, to explain why v1–v4 weren't prompted and
+  to confirm the Don't Allow → Full Disk Access fallback.
 - Clean up: remove `SigningProbe` from System Settings → Accessibility.
