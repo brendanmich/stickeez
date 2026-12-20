@@ -74,8 +74,9 @@ What this means for the design:
 2. **Writing is the hard part.** Stickies keeps notes in memory and does not reload from disk
    while it runs. If we write files under a running Stickies, it overwrites them and won't show our
    changes. It has practically no AppleScript support.
-3. **Permissions.** Reading another app's container needs Full Disk Access (or the "access data
-   from other apps" permission). Writing into the live app needs Accessibility permission.
+3. **Permissions.** Writing into the live app needs Accessibility permission. Reading the
+   Stickies container appears **not** to need Full Disk Access on macOS 26 (ADR 0001, finding 8;
+   to be confirmed on a fresh account). Setup asks for it only if a real read fails.
 
 Points 2 and 3 are why the Mac side has to be a native helper.
 
@@ -151,9 +152,14 @@ Design constraints that follow from having no paid Apple developer account:
 
 - **No restricted entitlements:** no App Groups, no data-protection Keychain access groups, no
   iCloud. Use only APIs that work for an app signed with a self-signed certificate.
-- **Keychain:** use the login (file-based) Keychain. Item access is limited to the app's
-  designated requirement, which is tied to the local certificate, so rebuilds keep access without
-  prompts.
+- **Keychain:** use the login (file-based) Keychain. Without an Apple Team ID, each item is
+  bound to the **exact build** that created it, so a rebuild can't read it (`errSecAuthFailed`,
+  verified in ADR 0001). `update.sh` therefore performs a **secret handoff**: the installed build
+  exports its secrets directly into the new build, which re-creates them. If the handoff was
+  skipped, the agent asks the user to sign in again and recovers the account key by pairing from
+  the phone or with the recovery key.
+- **Permissions:** TCC grants (Accessibility) **do** survive rebuilds, because they follow the
+  explicit designated requirement (verified in ADR 0001).
 - **Secure Enclave:** don't depend on it. The device key-agreement key is a software P-256 key
   stored in the Keychain. If Phase 0 shows that `SecureEnclave.P256` works with a self-signed
   identity, use it as an opportunistic upgrade.
@@ -666,7 +672,9 @@ macOS permissions would reset on every update.
 
 ### 10.1 Mac build-from-source pipeline
 
-Requirements: macOS 15 or later, and **Xcode Command Line Tools** (`xcode-select --install`). Full
+Requirements: macOS 15 or later, and **Xcode Command Line Tools** (`xcode-select --install`)
+whose version matches the macOS release. Stale Command Line Tools can't build anything on a newer
+macOS (ADR 0001, finding 10), so `preflight.sh` checks for this. Full
 Xcode is optional. The goal is to build with SwiftPM only, so users don't need a 10+ GB Xcode
 download; Phase 0 checks this works with `automerge-swift`'s binary target. If it doesn't, the
 guide requires the free Xcode from the App Store.
@@ -678,10 +686,10 @@ them and retry safely.
 | Script | What it does |
 |---|---|
 | `preflight.sh` | Checks the macOS version, CPU architecture, Command Line Tools, Swift version, free disk space, whether Stickies has any notes, and that the repo checkout is at a signed tag. Changes nothing. |
-| `create-signing-identity.sh` | Creates a self-signed **code-signing** certificate named `stickeez Local Signing (<hostname>)` with the Code Signing extended key usage, imports it into the login Keychain, and (if Phase 0 shows it's needed) marks it trusted for code signing. **Needs the human** to enter their Mac password once. Reuses an existing identity if there is one. The private key never leaves the Keychain. |
+| `create-signing-identity.sh` | Creates a self-signed **code-signing** certificate named `stickeez Local Signing (<hostname>)` (EKU `codeSigning`, via `/usr/bin/openssl` → PKCS#12) inside a dedicated `stickeez-signing.keychain-db`. That keychain's random password is kept in a login keychain item, and the keychain is added to the user's search list (`codesign` won't find identities otherwise). No trust settings are needed: `codesign` accepts the untrusted identity. **No human step** (ADR 0001). Reuses an existing identity if there is one. |
 | `build.sh` | Runs `swift build -c release`, assembles `Stickeez.app` (Info.plist, bundled LaunchAgent plist, icons), then runs `codesign --force --options runtime --sign "<identity>"` with an **explicit designated requirement** (`identifier "org.stickeez.agent" and certificate leaf = H"<sha1>"`), so that permissions and Keychain access stay stable across rebuilds. |
 | `install.sh` | preflight → identity → build → copy to `~/Applications/Stickeez.app` (no admin rights needed) → register the LaunchAgent → launch → print the next steps for the human (grant permissions, sign in). |
-| `update.sh` | `git fetch --tags` → **verify the signature on the target release tag** (maintainers' SSH signing keys are listed in `docs/setup/maintainers.allowed_signers`) → build → stop the agent → replace the app → restart → `stickeez doctor --json`. |
+| `update.sh` | `git fetch --tags` → **verify the signature on the target release tag** (maintainers' SSH signing keys are listed in `docs/setup/maintainers.allowed_signers`) → build into staging → stop the agent → **secret handoff** (`installed --handoff-export \| staged --handoff-import`, process to process, never printed) → replace the app → restart → `stickeez doctor --json`. |
 | `uninstall.sh` | Stops and unregisters the agent and removes the app. Optionally removes local data and Keychain items, and optionally the signing identity. **Never touches the Stickies directory.** |
 
 **Update notifications:** once a day the agent checks the GitHub Releases API (unauthenticated,
@@ -732,8 +740,7 @@ same step definitions so they can't drift apart.
      System Settings → Privacy & Security → Accessibility and turn on Stickeez. Tell me when it's
      done."* The assistant then re-runs `stickeez doctor --json` to confirm.
 4. **Human-only checkpoints**, marked clearly:
-   - Entering the Mac password for the signing identity.
-   - Granting Full Disk Access and Accessibility.
+   - Granting Accessibility (and Full Disk Access only if `doctor` reports that the read failed).
    - Opening the admin setup URL and choosing a password.
    - Creating or joining the account in the Mac agent, and saving the recovery key.
    - Installing the PWA on the iPhone, pairing and creating a passkey.
@@ -914,7 +921,7 @@ content), iPad and desktop layouts, encrypted image sync, client-side search.
 | iOS PWA limits (eviction, no background sync, editing quirks) | Stale data or bugs | `storage.persist()`, resync on open, real-device testing |
 | The server can't help debug encrypted data | Harder support | Client-side diagnostics export (metadata only), verbose client logs |
 | One user fills the server | Denial of service for others | Per-user quotas and rate limits |
-| Self-signed signing doesn't keep permissions across rebuilds | Sync silently stops after updates | Phase 0 gate (item 7); explicit designated requirement; `PermissionDoctor` with a stale-permission walkthrough |
+| Keychain items don't survive rebuilds (confirmed, ADR 0001) | Agent loses its login and keys after an update | Secret handoff in `update.sh`; fallback is sign in again plus re-pair from the phone or the recovery key; TCC grants do survive (confirmed) |
 | A future macOS tightens rules for self-signed apps | Install breaks | Track macOS betas; a free Apple ID "Personal Team" signing path as a fallback; a paid Developer ID remains an option later |
 | The AI assistant improvises, takes destructive steps or handles secrets | Data loss or leaked keys | Must/must-not contract; secrets only in the GUI; idempotent scripts with `--dry-run`; scripts never touch the Stickies directory; human-only checkpoints |
 | Command Line Tools-only build isn't possible | Users need to download Xcode | The guide requires the free Xcode instead (slower, but it works) |
