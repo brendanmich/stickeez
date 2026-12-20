@@ -74,9 +74,9 @@ What this means for the design:
 2. **Writing is the hard part.** Stickies keeps notes in memory and does not reload from disk
    while it runs. If we write files under a running Stickies, it overwrites them and won't show our
    changes. It has practically no AppleScript support.
-3. **Permissions.** Writing into the live app needs Accessibility permission. Reading the
-   Stickies container appears **not** to need Full Disk Access on macOS 26 (ADR 0001, finding 8;
-   to be confirmed on a fresh account). Setup asks for it only if a real read fails.
+3. **Permissions.** Reading the Stickies container is protected by macOS app-data protection:
+   a pending consent blocks `open()` for minutes (ADR 0001, finding 8). Setup therefore asks for
+   **Full Disk Access** explicitly. Writing into the live app needs **Accessibility**.
 
 Points 2 and 3 are why the Mac side has to be a native helper.
 
@@ -192,7 +192,7 @@ Design constraints that follow from having no paid Apple developer account:
 | `DocStore` | Plaintext Automerge docs plus per-note bridge state, persisted in `~/Library/Application Support/stickeez/` (file protection on, excluded from Time Machine; Stickies itself is the user-visible copy). |
 | `SyncClient` | E2EE log sync (§7.3): an outbox of pending encrypted blobs, a cursor (last server sequence number) and reconnect logic. |
 | `KeyManager` | Account key and device key-agreement key (software P-256) in the login Keychain, with access limited to the stickeez signing identity; recovery and rotation flows (§8). |
-| `PermissionDoctor` | Checks the actual state of permissions, not just the toggles: `AXIsProcessTrusted()`, a real read of the Stickies directory (Full Disk Access) and an AX query on Stickies. Detects **stale permissions** (the switch is on in System Settings but the current build isn't trusted) and walks the user through removing and re-adding the app. |
+| `PermissionDoctor` | Checks the actual state of permissions, not just the toggles: `AXIsProcessTrusted()`, a real read of the Stickies directory (Full Disk Access), done **on a background thread with a short timeout** because a pending consent blocks `open()` for minutes, and an AX query on Stickies. Nothing touches the Stickies container until this check passes. Detects **stale permissions** (the switch is on in System Settings but the current build isn't trusted) and walks the user through removing and re-adding the app. |
 | UI | Menu bar status ("Synced · 2 s ago", "Offline · 3 changes queued", "Paused", "Permissions need attention", errors). Onboarding (server URL → sign in or create account with invite → recovery key → permissions). *Add phone*. Devices. Pause. Logs. |
 | CLI mode | The same binary supports headless subcommands for scripts and AI assistants: `stickeez doctor --json`, `stickeez status --json`, `stickeez version`. These are read-only and never print secrets. |
 
@@ -672,12 +672,11 @@ macOS permissions would reset on every update.
 
 ### 10.1 Mac build-from-source pipeline
 
-Requirements: macOS 15 or later, and **Xcode Command Line Tools** (`xcode-select --install`)
-whose version matches the macOS release. Stale Command Line Tools can't build anything on a newer
-macOS (ADR 0001, finding 10), so `preflight.sh` checks for this. Full
-Xcode is optional. The goal is to build with SwiftPM only, so users don't need a 10+ GB Xcode
-download; Phase 0 checks this works with `automerge-swift`'s binary target. If it doesn't, the
-guide requires the free Xcode from the App Store.
+Requirements: macOS 15 or later, and **Xcode Command Line Tools** (`xcode-select --install`).
+Full Xcode is **not** required (verified in ADR 0001, finding 10). `preflight.sh` **builds a tiny
+test package** instead of trusting version numbers. A real Mac failed with up-to-date tools
+because of orphaned files from an old Swift install. On failure, it diagnoses known breakages and
+prints the fix for the human to run.
 
 All scripts in `scripts/mac/` are **idempotent**. They support `--json` for machine-readable
 results and `--dry-run`, and use documented exit codes, so an AI assistant can run them, check
@@ -740,7 +739,8 @@ same step definitions so they can't drift apart.
      System Settings → Privacy & Security → Accessibility and turn on Stickeez. Tell me when it's
      done."* The assistant then re-runs `stickeez doctor --json` to confirm.
 4. **Human-only checkpoints**, marked clearly:
-   - Granting Accessibility (and Full Disk Access only if `doctor` reports that the read failed).
+   - Granting Full Disk Access and Accessibility.
+   - Running any `[sudo]` command, which the human pastes into their own Terminal. An assistant's shell can't answer a `sudo` password prompt.
    - Opening the admin setup URL and choosing a password.
    - Creating or joining the account in the Mac agent, and saving the recovery key.
    - Installing the PWA on the iPhone, pairing and creating a passkey.
@@ -924,7 +924,7 @@ content), iPad and desktop layouts, encrypted image sync, client-side search.
 | Keychain items don't survive rebuilds (confirmed, ADR 0001) | Agent loses its login and keys after an update | Secret handoff in `update.sh`; fallback is sign in again plus re-pair from the phone or the recovery key; TCC grants do survive (confirmed) |
 | A future macOS tightens rules for self-signed apps | Install breaks | Track macOS betas; a free Apple ID "Personal Team" signing path as a fallback; a paid Developer ID remains an option later |
 | The AI assistant improvises, takes destructive steps or handles secrets | Data loss or leaked keys | Must/must-not contract; secrets only in the GUI; idempotent scripts with `--dry-run`; scripts never touch the Stickies directory; human-only checkpoints |
-| Command Line Tools-only build isn't possible | Users need to download Xcode | The guide requires the free Xcode instead (slower, but it works) |
+| A broken local Swift toolchain (orphaned files, stale tools) | Build fails in confusing ways | `preflight.sh` builds a test package, diagnoses known breakages and prints the exact human-run fix (ADR 0001) |
 | Supply-chain tampering, with no notarization scan | Malicious build | Signed release tags verified by `update.sh`; pinned dependencies; reproducible build instructions |
 
 ---
