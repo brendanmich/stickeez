@@ -71,13 +71,15 @@ What this means for the design:
 
 1. **Reading is easy.** Watch the directory with FSEvents, parse the RTFD with
    `NSAttributedString(rtfd:)` and parse the plist.
-2. **Writing is the hard part.** Stickies keeps notes in memory and does not reload from disk
-   while it runs. If we write files under a running Stickies, it overwrites them and won't show our
-   changes. It has practically no AppleScript support.
-3. **Permissions.** Reading the Stickies container needs a one-time "access data from other
-   apps" consent. It survives rebuilds, but a pending prompt blocks `open()` for minutes (ADR
-   0001, finding 8). Onboarding triggers it deliberately; if the user declines, the fallback is
-   Full Disk Access. Writing into the live app needs **Accessibility**.
+2. **Writing is the hard part.** Stickies is NSDocument-based and does not reload from disk
+   while it runs. **Writing a note's file under a running Stickies breaks that note:** an
+   autosave-conflict sheet appears and the note stops saving (ADR 0002, finding 6). It has
+   practically no AppleScript support. A background app can edit text through AX, but can't
+   activate Stickies, so menu formatting is out of reach (ADR 0002).
+3. **Permissions.** Reading the Stickies container needs **Full Disk Access**. The "access data
+   from other apps" consent is not relied on, because it was prompted again after rebuilds, and a
+   pending prompt blocks `open()` for minutes (ADR 0001 finding 8, ADR 0002 finding 8). Writing
+   into the live app needs **Accessibility**.
 
 Points 2 and 3 are why the Mac side has to be a native helper.
 
@@ -159,7 +161,7 @@ Design constraints that follow from having no paid Apple developer account:
   exports its secrets directly into the new build, which re-creates them. If the handoff was
   skipped, the agent asks the user to sign in again and recovers the account key by pairing from
   the phone or with the recovery key.
-- **Permissions:** TCC grants (Accessibility) **do** survive rebuilds, because they follow the
+- **Permissions:** TCC grants (Accessibility; Full Disk Access to be confirmed) **do** survive rebuilds, because they follow the
   explicit designated requirement (verified in ADR 0001).
 - **Secure Enclave:** don't depend on it. The device key-agreement key is a software P-256 key
   stored in the Keychain. If Phase 0 shows that `SecureEnclave.P256` works with a self-signed
@@ -229,32 +231,43 @@ seen yet. This rule is easy to get wrong and needs dedicated tests (§13).
    are created in Stickies now. Notes deleted on the phone are closed.
 4. Push the outbox.
 
-**Mac → server latency:** Phase 0 measures how quickly Stickies saves after a keystroke. If
-saving is slow, add an AX observer (`kAXValueChangedNotification`) as an early signal, and keep
+**Mac → server latency:** Stickies autosaves about 2 s after an AX edit (ADR 0002); the delay
+after real keystrokes is still to be measured. If saving is slow, add an AX observer (`kAXValueChangedNotification`) as an early signal, and keep
 the files as the source of truth.
 
 ### 4.4 Writing into Stickies
 
-**A. Stickies running: live edits through the Accessibility API (primary)**
+See ADR 0002 for the evidence behind this section.
+
+**Hard rule: never write Stickies files while Stickies is running.** Check `NSRunningApplication`
+immediately before every file write. One such write silently stops that note from saving.
+
+**A. Stickies running: background edits through the Accessibility API (text only)**
 
 - **Window ↔ UUID matching:** compare each `AXWindow`'s frame with `.SavedStickiesState`,
   converting Cocoa's bottom-left coordinates to AX's top-left. Fall back to comparing text. Cache
   the mapping and re-validate before every write.
 - **Text:** compute the minimal changed range, set `AXSelectedTextRange` to it, then set
   `AXSelectedText`. Never replace the whole `AXValue`, which would strip formatting.
-- **Formatting** (bold, italic, underline, strikethrough): select the range and press the matching
-  *Font* menu item.
-- **New note:** press *File → New Note*, set the text and color, then bind the new `.rtfd` UUID.
-- **Delete:** press *File → Close* on that window and handle any sheet.
-- **Color:** press *Color → \<name\>*.
+- **New note:** press *File → New Note* (works in the background), set the text, then bind the
+  new `.rtfd` UUID. It gets the default color; a chosen color is queued as below.
+- **Formatting, color and delete are not possible in the background:** menu items act on the key
+  window, and a background app can't make Stickies frontmost on macOS 26. These go into the
+  *closed-Stickies queue* (B).
 - **Don't fight the user:** if the target note is focused and the user is typing, wait until
-  they've been idle for about 1.5 seconds. Save and restore the selection and the frontmost app.
+  they've been idle for about 1.5 seconds. Save and restore the selection.
 
-**B. Stickies not running: direct file writes**
+**B. Stickies not running: direct file writes, and the closed-Stickies queue**
 
 - Write `<uuid>.rtfd` and update `.SavedStickiesState` atomically (temp file, then rename).
-- An optional *"quit & relaunch Stickies to apply"* mode is available for users who won't grant
-  Accessibility.
+- Queued formatting, color and delete changes are applied directly when Stickies isn't running,
+  or by a short **quit → write → relaunch** cycle when the user has been idle for a while (about
+  5 minutes) and no note has unsaved changes. Relaunch without activating Stickies. The menu shows
+  the number of waiting changes and *Apply now*; the phone shows them as *pending on Mac*.
+- The same cycle is the whole write path for users who won't grant Accessibility.
+- *To be verified in the closed-Stickies spike (ADR 0002 follow-ups) before Phase 4.*
+- Detect deleted notes from the `.rtfd` folders; `.SavedStickiesState` lags behind (ADR 0002,
+  finding 7).
 
 ### 4.5 Safety rails (required before any write code ships)
 
@@ -740,7 +753,7 @@ same step definitions so they can't drift apart.
      System Settings → Privacy & Security → Accessibility and turn on Stickeez. Tell me when it's
      done."* The assistant then re-runs `stickeez doctor --json` to confirm.
 4. **Human-only checkpoints**, marked clearly:
-   - Clicking **Allow** on the "access data from other apps" prompt (Full Disk Access only as a fallback), and granting Accessibility.
+   - Granting **Full Disk Access** and **Accessibility** in System Settings.
    - Running any `[sudo]` command, which the human pastes into their own Terminal. An assistant's shell can't answer a `sudo` password prompt.
    - Opening the admin setup URL and choosing a password.
    - Creating or joining the account in the Mac agent, and saving the recovery key.
@@ -795,7 +808,8 @@ Each phase ends with something you can demonstrate. Phase 0 is a go/no-go gate.
 1. **Stickies persistence:** save latency and atomicity, and what happens to external writes while
    Stickies runs and after it relaunches.
 2. **AX writing:** window matching, ranged replace that keeps formatting, New/Close/Color menus,
-   applying edits without stealing focus.
+   applying edits without stealing focus. *Mostly done: ADR 0002. Remaining: the closed-Stickies
+   write path and formatting preservation.*
 3. **Forked-heads merge in `automerge-swift`:** fork at heads → `updateText` → merge, both offline
    and with concurrent remote edits.
 4. **Crypto interop:** CryptoKit and WebCrypto produce identical HKDF, AES-GCM and P-256 ECDH
@@ -916,7 +930,8 @@ content), iPad and desktop layouts, encrypted image sync, client-side search.
 | User loses all devices and the recovery key | Permanent data loss (by design) | Recovery key strongly encouraged (warning + persistent reminder), passkey PRF and other active devices as other paths, export |
 | Malicious server serves modified PWA JavaScript | Phone-side end-to-end encryption bypassed | PWA hash verification from the Mac, clear trust docs, self-hosting encouraged |
 | Bridge reverts phone edits after downtime | Data loss | Forked-heads three-way merge, dedicated scenario tests, backups, Recently Deleted |
-| AX writes to Stickies are unreliable | Mac write path fails | Phase 0 gate, file-write fallback, quit-and-relaunch mode |
+| AX writes to Stickies are unreliable | Mac write path fails | Phase 0 gate (ADR 0002): text through AX works in the background; formatting, color and delete go through the closed-Stickies queue |
+| A file is written while Stickies runs (confirmed to break the note, ADR 0002) | That note silently stops syncing | Hard check for a running Stickies before every file write; backups; `PermissionDoctor` flags notes whose file stops changing while AX text changes |
 | macOS changes the Stickies format | Sync breaks | Version detection, fail closed (read-only), backups, fixtures per macOS version |
 | Passkey PRF not available on a user's iOS version | Re-unlocking needs the Mac or recovery key | Graceful fallback; documented requirements |
 | iOS PWA limits (eviction, no background sync, editing quirks) | Stale data or bugs | `storage.persist()`, resync on open, real-device testing |
