@@ -875,6 +875,15 @@ token-signing key. Pairing (§8.4) moves to Phase 3, and key rotation to Phase 5
 plaintext (automated check: grep the dump for note text). Quitting and relaunching the agent
 catches up on changes made in Stickies while it was off.
 
+*Done (2026-12-21), with a temporary Stickies folder: `e2e/phase2.sh` runs the real server and
+agent; an edit becomes a server blob in ~180 ms; no note text in the database files; edits and new
+notes made while the agent was quit catch up; a second device (TS crypto + JS Automerge) decrypts
+the log each time. Still to do with a human: an install on a real Mac with real Stickies (signing
+identity, login item via `SMAppService`, Full Disk Access), which also settles Phase 0 spike 6
+(LaunchAgent restart behavior) and measures the keystroke-to-save delay. Notes: the device key
+lives in the Secure Enclave (ADR 0004); Automerge 3 JS returns scalar strings as `ImmutableString`
+objects, so the PWA must convert them (`String(x)`) before using them as keys.*
+
 ### Phase 3: PWA, read-only
 
 - Install guide, E2EE pairing (QR and code), passkeys with PRF envelope, recovery-key unlock.
