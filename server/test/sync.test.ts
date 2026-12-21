@@ -9,6 +9,25 @@ describe('sync socket', () => {
   });
   afterEach(() => s.close());
 
+  it('pings sockets to keep them open, and drops ones that stop answering', async () => {
+    const quick = await startServer({ syncPingIntervalMs: 100 });
+    try {
+      const mac = await createUser(quick, 'alice');
+      const alive = await Client.connect(quick, mac.accessToken); // ws answers pings by itself
+      let pings = 0;
+      alive.ws.on('ping', () => pings++);
+      const silent = await Client.open(quick.wsUrl, {}, { autoPong: false });
+      silent.send({ type: 'auth', token: mac.accessToken });
+      expect((await silent.closed).code).toBe(1006); // terminated, no close frame
+      await settle(350);
+      expect(pings).toBeGreaterThanOrEqual(2);
+      expect(alive.ws.readyState).toBe(alive.ws.OPEN);
+      alive.close();
+    } finally {
+      await quick.close();
+    }
+  });
+
   it('closes sockets that never authenticate', async () => {
     const c = await Client.open(s.wsUrl);
     expect((await c.closed).code).toBe(CloseCode.AuthTimeout);
@@ -75,7 +94,7 @@ describe('sync socket', () => {
     const other = docId();
     for (const d of [doc, doc, other, doc]) await c.push({ docId: d, ciphertext: fakeCiphertext(1000) });
     for (let i = 0; i < 4; i++) await c.next('ack');
-    expect(s.ctx.store.userById(mac.user.id)).toMatchObject({ used_blobs: 4, used_bytes: 4000 });
+    expect(await s.ctx.store.userById(mac.user.id)).toMatchObject({ used_blobs: 4, used_bytes: 4000 });
 
     await c.push({ docId: doc, kind: 'snapshot', coversSeq: 4, ciphertext: fakeCiphertext(1500) });
     expect((await c.next('ack')).seq).toBe(5);
@@ -84,7 +103,7 @@ describe('sync socket', () => {
       [3, 'other', 'changes'],
       [5, 'doc', 'snapshot'],
     ]);
-    expect(s.ctx.store.userById(mac.user.id)).toMatchObject({ used_blobs: 2, used_bytes: 2500, head_seq: 5 });
+    expect(await s.ctx.store.userById(mac.user.id)).toMatchObject({ used_blobs: 2, used_bytes: 2500, head_seq: 5 });
 
     // A later snapshot replaces the earlier one.
     await c.push({ docId: doc, kind: 'snapshot', coversSeq: 5, ciphertext: fakeCiphertext(1200) });
@@ -93,7 +112,7 @@ describe('sync socket', () => {
 
     c.send({ type: 'purge', docId: doc });
     expect(await c.next('purged')).toEqual({ type: 'purged', docId: doc, removed: 1 });
-    expect(s.ctx.store.userById(mac.user.id)).toMatchObject({ used_blobs: 1, used_bytes: 1000 });
+    expect(await s.ctx.store.userById(mac.user.id)).toMatchObject({ used_blobs: 1, used_bytes: 1000 });
     c.close();
   });
 
@@ -148,7 +167,7 @@ describe('sync socket', () => {
   it('notices revocations and disables made outside the socket (e.g. by the CLI)', async () => {
     const mac = await createUser(s, 'alice');
     const c = await Client.connect(s, mac.accessToken);
-    s.ctx.store.setDisabled(mac.user.id, true); // no hub call, like the CLI
+    await s.ctx.store.setDisabled(mac.user.id, true); // no hub call, like the CLI
     c.send({ type: 'pull', after: 0 });
     expect((await c.closed).code).toBe(CloseCode.Unauthorized);
   });

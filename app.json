@@ -1,0 +1,23 @@
+{
+  "name": "stickeez",
+  "description": "Self-hosted, end-to-end encrypted sync for macOS Stickies.",
+  "repository": "https://github.com/brendanmich/stickeez",
+  "stack": "container",
+  "formation": { "web": { "quantity": 1, "size": "basic" } },
+  "addons": [{ "plan": "heroku-postgresql:essential-0" }],
+  "env": {
+    "STICKEEZ_PUBLIC_URL": {
+      "description": "The address people open, e.g. https://your-app-name.herokuapp.com (no trailing slash).",
+      "required": true
+    },
+    "STICKEEZ_TRUST_PROXY": {
+      "description": "Heroku's router is one proxy hop in front of the app.",
+      "value": "1"
+    },
+    "STICKEEZ_DEFAULT_QUOTA_MB": {
+      "description": "Default storage per user, in MB.",
+      "value": "256",
+      "required": false
+    }
+  }
+}

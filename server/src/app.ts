@@ -4,7 +4,7 @@ import rateLimit from '@fastify/rate-limit';
 import websocket from '@fastify/websocket';
 import type { Config } from './config.js';
 import { createContext, type Ctx } from './context.js';
-import type { DB } from './db/db.js';
+import type { Database } from './db/db.js';
 import { adminRoutes } from './http/admin-routes.js';
 import { authRoutes } from './http/auth-routes.js';
 import { pageRoutes } from './http/page-routes.js';
@@ -18,7 +18,7 @@ const BODY_LIMIT = 256 * 1024;
 
 export async function buildApp(
   config: Config,
-  db: DB,
+  db: Database,
   opts: { logger?: boolean | object } = {},
 ): Promise<{ app: FastifyInstance; ctx: Ctx }> {
   const ctx = await createContext(config, db);
@@ -59,7 +59,7 @@ export async function buildApp(
   await app.register(async (scoped) => syncRoutes(scoped, ctx));
 
   app.addHook('onClose', async () => {
-    db.close();
+    await db.close();
   });
   return { app, ctx };
 }

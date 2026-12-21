@@ -37,9 +37,11 @@ Ask the human, in one message:
 2. If not, where should the server run?
    - **(a)** a machine with a domain name pointing at it and ports 80 and 443 open;
    - **(b)** a machine on Tailscale;
-   - **(c)** a hosting service such as Fly.io or Railway.
+   - **(c)** Heroku.
 
-   Only **(a)** is covered by this draft.
+   **(a)** is §2 and **(c)** is [`heroku.md`](heroku.md); **(b)** isn't covered by this draft.
+   For Heroku, follow `heroku.md` step by step, and never print `DATABASE_URL`: it contains the
+   database password. Pass it only inside a command, as `heroku.md` does.
 
 ## 2. Server (option a: Docker + Caddy)
 

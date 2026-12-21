@@ -19,10 +19,11 @@ FROM gcr.io/distroless/nodejs24-debian13:nonroot
 WORKDIR /app
 COPY --from=build /out /app
 COPY --from=build --chown=65532:65532 /data /data
+# No STICKEEZ_PORT here: it would override the PORT that Heroku and similar hosts assign. The
+# default is 8080.
 ENV NODE_ENV=production \
     STICKEEZ_DATA_DIR=/data \
-    STICKEEZ_HOST=0.0.0.0 \
-    STICKEEZ_PORT=8080
+    STICKEEZ_HOST=0.0.0.0
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \

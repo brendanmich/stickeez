@@ -11,6 +11,23 @@ export function send(socket: WebSocket, msg: ServerMsg): void {
 
 export class Hub {
   private readonly byUser = new Map<string, Set<Conn>>();
+  private readonly userQueues = new Map<string, Promise<unknown>>();
+
+  /**
+   * Runs `fn` after any earlier call for the same user has finished. Pushes use it so a user's blobs
+   * are stored and broadcast in sequence order: other devices never see seq 6 before seq 5. (One
+   * server process; see the deploy notes.)
+   */
+  serialize<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.userQueues.get(userId) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.catch(() => {});
+    this.userQueues.set(userId, tail);
+    void tail.then(() => {
+      if (this.userQueues.get(userId) === tail) this.userQueues.delete(userId);
+    });
+    return run;
+  }
 
   add(conn: Conn): void {
     let set = this.byUser.get(conn.userId);

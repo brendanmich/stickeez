@@ -38,13 +38,12 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
     const body = parse(SetupReq, req.body);
     checkPasswordStrength(body.password, body.username);
     const passwordHash = await hasher.hash(body.password);
-    const user = store.tx(() => {
-      if (!store.consumePasswordToken(sha256(body.token), 'setup') || !needsSetup(store)) {
-        throw new ApiError(400, ErrorCode.BadRequest, 'This setup link has expired or was already used');
-      }
+    const user = await store.tx(async () => {
+      if (!(await store.consumePasswordToken(sha256(body.token), 'setup'))) throw await linkError(ctx, body.token, 'setup');
+      if (!(await needsSetup(store))) throw new ApiError(400, ErrorCode.BadRequest, 'This server already has an admin. Sign in instead.');
       return store.createUser({ username: body.username, passwordHash, role: 'admin' });
     });
-    store.audit({ event: 'setup_completed', userId: user.id, ...clientInfo(req) });
+    await store.audit({ event: 'setup_completed', userId: user.id, ...clientInfo(req) });
     return { user: userInfo(user) };
   });
 
@@ -52,16 +51,16 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.post('/v1/auth/set-password', strict, async (req, reply) => {
     const body = parse(SetPasswordReq, req.body);
     const passwordHash = await hasher.hash(body.password);
-    const user = store.tx(() => {
-      const row = store.consumePasswordToken(sha256(body.token), 'reset');
-      const user = row?.user_id ? store.userById(row.user_id) : undefined;
-      if (!user) throw new ApiError(400, ErrorCode.BadRequest, 'This link has expired or was already used');
+    const user = await store.tx(async () => {
+      const row = await store.consumePasswordToken(sha256(body.token), 'reset');
+      const user = row?.user_id ? await store.userById(row.user_id) : undefined;
+      if (!user) throw await linkError(ctx, body.token, 'reset');
       checkPasswordStrength(body.password, user.username);
-      store.setPasswordHash(user.id, passwordHash);
+      await store.setPasswordHash(user.id, passwordHash);
       return user;
     });
     ctx.loginFailures.reset(user.username);
-    store.audit({ event: 'password_set', userId: user.id, ...clientInfo(req) });
+    await store.audit({ event: 'password_set', userId: user.id, ...clientInfo(req) });
     return reply.code(204).send();
   });
 
@@ -73,18 +72,18 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
     }
     const inviteHash = hashInviteCode(body.invite);
     const invalidInvite = new ApiError(400, ErrorCode.InvalidInvite, 'That invite code is invalid, expired or already used');
-    if (!store.usableInvite(inviteHash)) throw invalidInvite;
-    if (store.userByUsername(body.username)) throw new ApiError(409, ErrorCode.UsernameTaken, 'That username is taken');
+    if (!(await store.usableInvite(inviteHash))) throw invalidInvite;
+    if (await store.userByUsername(body.username)) throw new ApiError(409, ErrorCode.UsernameTaken, 'That username is taken');
     checkPasswordStrength(body.password, body.username);
     const passwordHash = await hasher.hash(body.password);
-    const { user, device } = store.tx(() => {
-      const invite = store.usableInvite(inviteHash);
+    const { user, device } = await store.tx(async () => {
+      const invite = await store.usableInvite(inviteHash);
       if (!invite) throw invalidInvite;
-      const user = store.createUser({ username: body.username, passwordHash, role: invite.role });
-      if (!store.markInviteUsed(invite.id, user.id)) throw invalidInvite;
-      return { user, device: store.createDevice(user.id, body.device) };
+      const user = await store.createUser({ username: body.username, passwordHash, role: invite.role });
+      if (!(await store.markInviteUsed(invite.id, user.id))) throw invalidInvite;
+      return { user, device: await store.createDevice(user.id, body.device) };
     });
-    store.audit({ event: 'account_created', userId: user.id, deviceId: device.id, ...clientInfo(req) });
+    await store.audit({ event: 'account_created', userId: user.id, deviceId: device.id, ...clientInfo(req) });
     return reply.code(201).send(sendSession(ctx, reply, user, device, await tokens.issue(user.id, device.id)));
   });
 
@@ -95,9 +94,9 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
     if (!ctx.loginFailures.hit(body.username)) {
       throw new ApiError(429, ErrorCode.RateLimited, 'Too many failed attempts; try again in 15 minutes');
     }
-    const user = store.userByUsername(body.username);
+    const user = await store.userByUsername(body.username);
     if (!(await hasher.verify(user?.password_hash, body.password))) {
-      store.audit({ event: 'login_failed', userId: user?.id ?? null, ...clientInfo(req) });
+      await store.audit({ event: 'login_failed', userId: user?.id ?? null, ...clientInfo(req) });
       throw new ApiError(401, ErrorCode.InvalidCredentials, 'Wrong username or password');
     }
     const u = user!;
@@ -105,9 +104,9 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
     if (u.key_epoch === null && body.device.kind !== 'mac') {
       throw new ApiError(403, ErrorCode.AccountUninitialized, 'Finish setup on your Mac first');
     }
-    const device = store.createDevice(u.id, body.device);
+    const device = await store.createDevice(u.id, body.device);
     ctx.loginFailures.reset(body.username);
-    store.audit({ event: 'login', userId: u.id, deviceId: device.id, ...clientInfo(req) });
+    await store.audit({ event: 'login', userId: u.id, deviceId: device.id, ...clientInfo(req) });
     return sendSession(ctx, reply, u, device, await tokens.issue(u.id, device.id));
   });
 
@@ -119,7 +118,7 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
     if (outcome.ok) return sendSession(ctx, reply, outcome.user, outcome.device, outcome.session);
     if (outcome.reason === 'reuse') {
       ctx.hub.closeDevice(outcome.userId!, outcome.deviceId!);
-      store.audit({ event: 'refresh_reuse', userId: outcome.userId ?? null, deviceId: outcome.deviceId ?? null, ...clientInfo(req) });
+      await store.audit({ event: 'refresh_reuse', userId: outcome.userId ?? null, deviceId: outcome.deviceId ?? null, ...clientInfo(req) });
     }
     clearRefreshCookie(ctx, reply);
     throw unauthorized();
@@ -132,12 +131,12 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
     if (!device) {
       const body = parse(RefreshReq, req.body ?? {});
       const token = refreshTokenFrom(ctx, req, body.refreshToken);
-      device = token ? tokens.deviceForRefresh(token) : undefined;
+      device = token ? await tokens.deviceForRefresh(token) : undefined;
     }
     if (device) {
-      store.revokeDevice(device.id);
+      await store.revokeDevice(device.id);
       ctx.hub.closeDevice(device.user_id, device.id);
-      store.audit({ event: 'logout', userId: device.user_id, deviceId: device.id, ...clientInfo(req) });
+      await store.audit({ event: 'logout', userId: device.user_id, deviceId: device.id, ...clientInfo(req) });
     }
     clearRefreshCookie(ctx, reply);
     return reply.code(204).send();
@@ -153,7 +152,7 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
     const body = parse(PasskeyRegisterReq, req.body);
     const { user, device } = auth(req);
     const result = await verifyRegistration(config, ctx.challenges, store.forUser(user.id), device.id, body.challengeId, body.response);
-    store.audit({ event: 'passkey_added', userId: user.id, deviceId: device.id, ...clientInfo(req) });
+    await store.audit({ event: 'passkey_added', userId: user.id, deviceId: device.id, ...clientInfo(req) });
     return result;
   });
 
@@ -166,22 +165,40 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
     const { passkey, newCounter } = await verifyLogin(
       config,
       ctx.challenges,
-      store.passkeyByCredentialId(credentialId),
+      await store.passkeyByCredentialId(credentialId),
       body.challengeId,
       body.response,
     );
-    const user = store.userById(passkey.user_id)!;
+    const user = (await store.userById(passkey.user_id))!;
     if (user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled');
     if (user.key_epoch === null && body.device.kind !== 'mac') {
       throw new ApiError(403, ErrorCode.AccountUninitialized, 'Finish setup on your Mac first');
     }
-    const device = store.tx(() => {
-      store.updatePasskeyCounter(passkey.id, newCounter);
+    const device = await store.tx(async () => {
+      await store.updatePasskeyCounter(passkey.id, newCounter);
       return store.createDevice(user.id, body.device);
     });
-    store.audit({ event: 'passkey_login', userId: user.id, deviceId: device.id, ...clientInfo(req) });
+    await store.audit({ event: 'passkey_login', userId: user.id, deviceId: device.id, ...clientInfo(req) });
     return sendSession(ctx, reply, user, device, await tokens.issue(user.id, device.id));
   });
+}
+
+/** Says why a one-time link didn't work, and what to do instead. */
+async function linkError(ctx: Ctx, token: string, purpose: 'setup' | 'reset'): Promise<ApiError> {
+  const state = await ctx.store.passwordTokenState(sha256(token), purpose);
+  const message =
+    purpose === 'setup'
+      ? {
+          expired: 'This setup link has expired (links last an hour). Restart the server to get a new link in its log.',
+          used: 'This setup link was already used.',
+          unknown: 'This setup link is no longer valid. Use the newest link in the server log, or restart the server to get one.',
+        }[state]
+      : {
+          expired: 'This link has expired. Ask your admin for a new one.',
+          used: 'This link was already used. Ask your admin for a new one if you need it.',
+          unknown: 'This link is not valid. Ask your admin for a new one.',
+        }[state];
+  return new ApiError(400, ErrorCode.BadRequest, message);
 }
 
 /**

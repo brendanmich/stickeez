@@ -5,6 +5,7 @@
 #   2. The server database contains no plaintext.
 #   3. Changes made while the agent is quit are caught up when it starts again.
 # A second "device" (verify-log.ts, TypeScript crypto + JS Automerge) decrypts the log each time.
+# The server uses SQLite, or, with E2E_DATABASE_URL set, a fresh database on that Postgres server.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
@@ -14,12 +15,21 @@ SERVER="http://localhost:$PORT"
 export STICKEEZ_DEV=1 STICKEEZ_HOME="$T/home" STICKEEZ_STICKIES_DIR="$T/stickies" STICKEEZ_DEV_PASSWORD="e2e-Plum-Orbit-7-lantern"
 AGENT="$ROOT/apps/mac/.build/debug/Stickeez"
 pids=()
-cleanup() { for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; rm -rf "$T"; }
+PG_DB=""
+if [ -n "${E2E_DATABASE_URL:-}" ]; then
+  PG_DB="e2e_$(date +%s)_$$"
+  export STICKEEZ_DATABASE_URL="${E2E_DATABASE_URL%/*}/$PG_DB" STICKEEZ_DATABASE_SSL=off
+fi
+pgq() { (cd "$ROOT/e2e" && npx tsx pg.ts "$@"); }
+cleanup() {
+  for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; rm -rf "$T"
+  [ -z "$PG_DB" ] || pgq drop "$PG_DB" || true
+}
 trap cleanup EXIT
 pass() { echo "ok    $*"; }
 fail() {
   echo "FAIL  $*"
-  echo "--- blobs on the server"; sqlite3 "$T/server/stickeez.db" "SELECT seq, doc_id, kind, size FROM blobs; SELECT username, head_seq, used_blobs FROM users" 2>&1 | head -20
+  echo "--- blobs on the server: $(blob_count)"
   for f in "$T/agent.log" "$T/server.log" "$STICKEEZ_HOME/status.json"; do [ -f "$f" ] && { echo "--- $f"; tail -30 "$f"; }; done
   exit 1
 }
@@ -38,7 +48,9 @@ plistlib.dump([{"UUID": u, "Frame": "{{%d, 100}, {250, 200}}" % (40 * i), "Float
               open(path, "wb"), fmt=plistlib.FMT_XML)
 PY
 }
-blob_count() { sqlite3 "$T/server/stickeez.db" "SELECT COUNT(*) FROM blobs" 2>/dev/null || echo 0; }
+blob_count() {
+  if [ -n "$PG_DB" ]; then pgq count "$PG_DB"; else sqlite3 "$T/server/stickeez.db" "SELECT COUNT(*) FROM blobs" 2>/dev/null || echo 0; fi
+}
 outbox() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["outbox"])' "$STICKEEZ_HOME/status.json" 2>/dev/null || echo 9; }
 verify() { (cd "$ROOT/e2e" && npx tsx --conditions=source verify-log.ts "$SERVER" alice STICKEEZ_DEV_PASSWORD "$STICKEEZ_HOME/dev-recovery-key"); }
 # Predicates for wait_for. They must be functions: an argument like "$(blob_count)" would be
@@ -54,6 +66,7 @@ wait_for() { # wait_for <seconds> <command...>
 echo "== building agent and starting server ($T)"
 (cd "$ROOT/apps/mac" && swift build >/dev/null)
 mkdir -p "$STICKEEZ_STICKIES_DIR" "$T/server"
+[ -z "$PG_DB" ] || { pgq create "$PG_DB"; echo "   (Postgres database $PG_DB)"; }
 curl -fs "$SERVER/healthz" -o /dev/null && fail "something is already listening on port $PORT"
 # exec, so the PID we record is the server itself and cleanup really stops it.
 (cd "$ROOT/server" && STICKEEZ_PUBLIC_URL=$SERVER STICKEEZ_PORT=$PORT STICKEEZ_HOST=127.0.0.1 STICKEEZ_DATA_DIR="$T/server" \
@@ -84,10 +97,15 @@ ms=$(python3 -c "import time; print(int((time.time() - $start) * 1000))")
 [ "$ms" -le 2000 ] && pass "edit stored as a blob after $ms ms" || fail "edit took $ms ms"
 
 echo "== 2. no plaintext in the server database"
-sqlite3 "$T/server/stickeez.db" "PRAGMA wal_checkpoint(TRUNCATE)" >/dev/null
-for word in "MARKER-zq81" "Buy milk" "weekend" "pick up parcel"; do
-  if LC_ALL=C grep -a -q "$word" "$T/server"/stickeez.db*; then fail "found '$word' in the server database"; fi
-done
+words=("MARKER-zq81" "Buy milk" "weekend" "pick up parcel")
+if [ -n "$PG_DB" ]; then
+  pgq contains "$PG_DB" "${words[@]}" || fail "found note text in the server database"
+else
+  sqlite3 "$T/server/stickeez.db" "PRAGMA wal_checkpoint(TRUNCATE)" >/dev/null
+  for word in "${words[@]}"; do
+    if LC_ALL=C grep -a -q "$word" "$T/server"/stickeez.db*; then fail "found '$word' in the server database"; fi
+  done
+fi
 pass "none of the note text appears in the database files"
 
 echo "== 3. catch-up after the agent was quit"

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { createResetLink } from '../src/admin.js';
 import { loadConfig } from '../src/config.js';
-import { backupDb, openDb } from '../src/db/db.js';
+import { backupDb, openSqlite } from '../src/db/db.js';
 import { PAGE_BYTES } from '../src/store.js';
 import {
   bearer,
@@ -61,7 +61,7 @@ describe('review regressions', () => {
     const alice = await createUser(s, 'alice');
     for (let i = 0; i < 6; i++) await login({ username: 'alice', password: 'wrong-password-123', device: MAC });
     expect((await login({ username: 'alice', password: PASSWORD, device: MAC })).statusCode).toBe(429);
-    const token = new URL(createResetLink(s.ctx.store, alice.user.id).url).hash.split('=')[1];
+    const token = new URL((await createResetLink(s.ctx.store, alice.user.id)).url).hash.split('=')[1];
     const newPassword = 'teal-Harbor-9-silent-comet';
     await s.app.inject({ method: 'POST', url: '/v1/auth/set-password', payload: { token, password: newPassword } });
     expect((await login({ username: 'alice', password: newPassword, device: MAC })).statusCode).toBe(200);
@@ -78,27 +78,27 @@ describe('review regressions', () => {
     expect(challenges.take(register, 'register', 'u')).toBe('r'); // a separate pool
   });
 
-  it('quota updates change only the fields they name', () => {
+  it('quota updates change only the fields they name', async () => {
     const { store } = s.ctx;
-    store.setQuota('default', { maxBytes: 5_000 });
-    store.setQuota('default', { maxBlobs: 7 });
-    expect(store.quotaOverrides('default')).toMatchObject({ maxBytes: 5_000, maxBlobs: 7 });
-    store.setQuota('default', { maxBytes: null });
-    expect(store.quotaOverrides('default')).toMatchObject({ maxBytes: null, maxBlobs: 7 });
+    await store.setQuota('default', { maxBytes: 5_000 });
+    await store.setQuota('default', { maxBlobs: 7 });
+    expect(await store.quotaOverrides('default')).toMatchObject({ maxBytes: 5_000, maxBlobs: 7 });
+    await store.setQuota('default', { maxBytes: null });
+    expect(await store.quotaOverrides('default')).toMatchObject({ maxBytes: null, maxBlobs: 7 });
   });
 
   it('caps log pages by bytes, always returning at least one blob', async () => {
     const alice = await createUser(s, 'alice');
-    s.ctx.store.setQuota(alice.user.id, { maxBlobBytes: 3 * 1024 * 1024 });
+    await s.ctx.store.setQuota(alice.user.id, { maxBlobBytes: 3 * 1024 * 1024 });
     const scope = s.ctx.store.forUser(alice.user.id);
-    const device = s.ctx.store.deviceById(alice.deviceId)!;
+    const device = (await s.ctx.store.deviceById(alice.deviceId))!;
     const big = Buffer.alloc(Math.floor(PAGE_BYTES * 0.6), 1);
-    for (let i = 0; i < 3; i++) scope.push({ docId: docId(), kind: 'changes', epoch: 1, deviceId: device.id, ciphertext: big });
-    const first = scope.pull(0, 500);
+    for (let i = 0; i < 3; i++) await scope.push({ docId: docId(), kind: 'changes', epoch: 1, deviceId: device.id, ciphertext: big });
+    const first = await scope.pull(0, 500);
     expect(first.blobs.map((b) => b.seq)).toEqual([1]);
     expect(first.more).toBe(true);
-    expect(scope.pull(1, 500).blobs.map((b) => b.seq)).toEqual([2]);
-    expect(scope.pull(2, 500)).toMatchObject({ more: false });
+    expect((await scope.pull(1, 500)).blobs.map((b) => b.seq)).toEqual([2]);
+    expect(await scope.pull(2, 500)).toMatchObject({ more: false });
   });
 
   it('accepts a shrinking compaction when already over quota, but no growth', async () => {
@@ -107,7 +107,7 @@ describe('review regressions', () => {
     const doc = docId();
     for (let i = 0; i < 3; i++) await c.push({ docId: doc, ciphertext: fakeCiphertext(1000) });
     for (let i = 0; i < 3; i++) await c.next('ack');
-    s.ctx.store.setQuota(alice.user.id, { maxBytes: 2000 }); // admin lowers it below current usage
+    await s.ctx.store.setQuota(alice.user.id, { maxBytes: 2000 }); // admin lowers it below current usage
     await c.push({ docId: doc, kind: 'snapshot', coversSeq: 3, ciphertext: fakeCiphertext(2500) });
     expect((await c.next('ack')).seq).toBe(4); // 3000 → 2500: still over, but smaller
     await c.push({ docId: docId(), ciphertext: fakeCiphertext(100) });
@@ -115,12 +115,12 @@ describe('review regressions', () => {
     c.close();
   });
 
-  it('deleting a user removes their quota override', () => {
+  it('deleting a user removes their quota override', async () => {
     const { store } = s.ctx;
-    const user = store.createUser({ username: 'temp', passwordHash: null, role: 'user' });
-    store.setQuota(user.id, { maxBytes: 10 });
-    store.deleteUser(user.id);
-    expect(store.db.prepare('SELECT COUNT(*) AS n FROM quotas WHERE scope = ?').get(user.id)).toEqual({ n: 0 });
+    const user = await store.createUser({ username: 'temp', passwordHash: null, role: 'user' });
+    await store.setQuota(user.id, { maxBytes: 10 });
+    await store.deleteUser(user.id);
+    expect(await store.db.get('SELECT COUNT(*) AS n FROM quotas WHERE scope = ?', [user.id])).toEqual({ n: 0 });
   });
 
   it("doesn't register a socket that closed while its token was being checked", async () => {
@@ -161,8 +161,8 @@ describe('blob size ceiling', () => {
     const s = await startServer({ maxBlobBytesCeiling: 2 * 1024 * 1024 });
     try {
       const alice = await createUser(s, 'alice');
-      expect(() => s.ctx.store.setQuota(alice.user.id, { maxBlobBytes: 3 * 1024 * 1024 })).toThrow(/server limit/);
-      s.ctx.store.setQuota(alice.user.id, { maxBlobBytes: 1536 * 1024 });
+      await expect(s.ctx.store.setQuota(alice.user.id, { maxBlobBytes: 3 * 1024 * 1024 })).rejects.toThrow(/server limit/);
+      await s.ctx.store.setQuota(alice.user.id, { maxBlobBytes: 1536 * 1024 });
       const c = await Client.connect(s, alice.accessToken);
       await c.push({ docId: docId(), ciphertext: fakeCiphertext(1200 * 1024) }); // above the 1 MiB default
       expect((await c.next('ack')).seq).toBe(1);
@@ -178,14 +178,15 @@ describe('backups and the signing key', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stickeez-keys-'));
     const config = loadConfig({}, { publicUrl: ORIGIN, argon2: { memoryCost: 1024, timeCost: 1 }, dataDir: dir });
     try {
-      const live = await buildApp(config, openDb(path.join(dir, 'live.db')), { logger: false });
+      const liveDb = await openSqlite(path.join(dir, 'live.db'));
+      const live = await buildApp(config, liveDb, { logger: false });
       const s = { ...live, wsUrl: '', close: () => live.app.close() } as TestServer;
       const alice = await createUser(s, 'alice');
-      await backupDb(live.ctx.store.db, path.join(dir, 'backup.db'));
+      await backupDb(liveDb, path.join(dir, 'backup.db'));
       await live.app.close();
 
-      const restoredDb = openDb(path.join(dir, 'backup.db'));
-      expect(restoredDb.prepare('SELECT COUNT(*) AS n FROM server_keys').get()).toEqual({ n: 0 });
+      const restoredDb = await openSqlite(path.join(dir, 'backup.db'));
+      expect(await restoredDb.get('SELECT COUNT(*) AS n FROM server_keys')).toEqual({ n: 0 });
       const restored = await buildApp(config, restoredDb, { logger: false });
       try {
         expect((await restored.app.inject({ url: '/v1/me', headers: bearer(alice.accessToken) })).statusCode).toBe(401);

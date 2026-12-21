@@ -2,7 +2,7 @@ import type { Config } from './config.js';
 import { PasswordHasher } from './auth/passwords.js';
 import { TokenService } from './auth/tokens.js';
 import { ChallengeStore } from './auth/webauthn.js';
-import type { DB } from './db/db.js';
+import type { Database } from './db/db.js';
 import { Store } from './store.js';
 import { Hub } from './sync/hub.js';
 import { WindowLimiter } from './util.js';
@@ -21,7 +21,7 @@ export type Ctx = {
   pushCounts: Map<string, { count: number; resetAt: number }>;
 };
 
-export async function createContext(config: Config, db: DB): Promise<Ctx> {
+export async function createContext(config: Config, db: Database): Promise<Ctx> {
   const store = new Store(db, config);
   const tokens = new TokenService(store, config);
   await tokens.init();

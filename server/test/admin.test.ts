@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createInvite } from '../src/admin.js';
-import { backupDb, openDb } from '../src/db/db.js';
+import { backupDb, openSqlite } from '../src/db/db.js';
 import { bearer, Client, createAdmin, createUser, docId, fakeCiphertext, json, MAC, PASSWORD, startServer, type TestServer } from './helpers.js';
 
 describe('admin API', () => {
@@ -52,7 +52,7 @@ describe('admin API', () => {
     for (const table of ['blobs', 'devices', 'key_envelopes', 'refresh_tokens']) {
       const col = table === 'refresh_tokens' ? 'device_id' : 'user_id';
       const value = table === 'refresh_tokens' ? alice.deviceId : alice.user.id;
-      expect((db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${col} = ?`).get(value) as { n: number }).n, table).toBe(0);
+      expect((await db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE ${col} = ?`, [value]))!.n, table).toBe(0);
     }
   });
 
@@ -74,7 +74,7 @@ describe('admin API', () => {
 
   it('records an audit trail of admin actions', async () => {
     await s.app.inject({ method: 'POST', url: '/v1/admin/invites', headers: h, payload: {} });
-    expect(s.ctx.store.auditFor(admin.user.id).map((e) => e.event)).toEqual(expect.arrayContaining(['admin_create_invite', 'login', 'setup_completed']));
+    expect((await s.ctx.store.auditFor(admin.user.id)).map((e) => e.event)).toEqual(expect.arrayContaining(['admin_create_invite', 'login', 'setup_completed']));
   });
 });
 
@@ -82,21 +82,21 @@ describe('backups', () => {
   it('snapshots the database, and a restored copy gets new log IDs', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stickeez-backup-'));
     try {
-      const live = openDb(path.join(dir, 'live.db'));
-      live.exec(`INSERT INTO users (id, username, role, created_at, log_id, head_seq) VALUES ('u1', 'alice', 'user', 1, 'LOG-ORIGINAL', 7)`);
+      const live = await openSqlite(path.join(dir, 'live.db'));
+      await live.exec(`INSERT INTO users (id, username, role, created_at, log_id, head_seq) VALUES ('u1', 'alice', 'user', 1, 'LOG-ORIGINAL', 7)`);
       await backupDb(live, path.join(dir, 'backup.db'));
-      expect((live.prepare("SELECT log_id FROM users WHERE id = 'u1'").get() as { log_id: string }).log_id).toBe('LOG-ORIGINAL');
-      live.close();
+      expect((await live.get<{ log_id: string }>("SELECT log_id FROM users WHERE id = 'u1'"))!.log_id).toBe('LOG-ORIGINAL');
+      await live.close();
 
-      const restored = openDb(path.join(dir, 'backup.db'));
-      const row = restored.prepare("SELECT log_id, head_seq FROM users WHERE id = 'u1'").get() as { log_id: string; head_seq: number };
+      const restored = await openSqlite(path.join(dir, 'backup.db'));
+      const row = (await restored.get<{ log_id: string; head_seq: number }>("SELECT log_id, head_seq FROM users WHERE id = 'u1'"))!;
       expect(row.head_seq).toBe(7);
       expect(row.log_id).not.toBe('LOG-ORIGINAL');
-      restored.close();
+      await restored.close();
       // Reopening again keeps the new log ID (the reset happens once).
-      const again = openDb(path.join(dir, 'backup.db'));
-      expect((again.prepare("SELECT log_id FROM users WHERE id = 'u1'").get() as { log_id: string }).log_id).toBe(row.log_id);
-      again.close();
+      const again = await openSqlite(path.join(dir, 'backup.db'));
+      expect((await again.get<{ log_id: string }>("SELECT log_id FROM users WHERE id = 'u1'"))!.log_id).toBe(row.log_id);
+      await again.close();
       expect(fs.statSync(path.join(dir, 'backup.db')).mode & 0o777).toBe(0o600);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -116,7 +116,7 @@ describe('logging', () => {
     const s = await startServer({}, { level: 'trace', stream });
     try {
       await createAdmin(s);
-      const { code: invite } = createInvite(s.ctx.store, { role: 'user', expiresInDays: 1, createdBy: null });
+      const { code: invite } = await createInvite(s.ctx.store, { role: 'user', expiresInDays: 1, createdBy: null });
       await s.app.inject({ method: 'POST', url: '/v1/accounts', payload: { invite, username: 'alice', password: PASSWORD, device: MAC } });
       const alice = json(await s.app.inject({ method: 'POST', url: '/v1/auth/login', payload: { username: 'alice', password: PASSWORD, device: MAC } }));
       await s.app.inject({

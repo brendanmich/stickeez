@@ -1,5 +1,5 @@
-// Schema migrations, applied in order on boot. `PRAGMA user_version` records how many have run.
-// Never edit a migration that has shipped; add a new one.
+// SQLite schema migrations, applied in order on boot. `PRAGMA user_version` records how many have
+// run. Never edit a migration that has shipped; add a new one here and in migrations-postgres.ts.
 export const migrations: string[] = [
   `
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

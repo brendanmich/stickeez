@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { AUTH_DEADLINE_MS } from '@stickeez/shared';
+import { dbPath, type DatabaseTarget } from './db/db.js';
 
 export type Config = {
   /** The URL users open, e.g. `https://notes.example.com`. Used for Origin checks and the WebAuthn RP ID. */
@@ -8,6 +9,8 @@ export type Config = {
   rpId: string;
   secureCookies: boolean;
   dataDir: string;
+  /** SQLite in `dataDir`, or Postgres when STICKEEZ_DATABASE_URL (or Heroku's DATABASE_URL) is set. */
+  database: DatabaseTarget;
   host: string;
   port: number;
   logLevel: string;
@@ -35,6 +38,11 @@ export type Config = {
   argon2: { memoryCost: number; timeCost: number };
   /** How long a new sync socket may wait before sending `auth`. */
   syncAuthDeadlineMs: number;
+  /**
+   * How often the server pings each sync socket. Keeps proxies that drop idle connections (Heroku:
+   * 55 s) from closing them, and finds dead peers: one that misses a pong is dropped at the next ping.
+   */
+  syncPingIntervalMs: number;
 };
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -74,7 +82,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     secureCookies: url.protocol === 'https:',
     dataDir: path.resolve(env.STICKEEZ_DATA_DIR ?? './data'),
     host: env.STICKEEZ_HOST ?? '0.0.0.0',
-    port: int(env, 'STICKEEZ_PORT', 8080),
+    // PORT: what Heroku and similar hosts assign.
+    port: int(env, 'STICKEEZ_PORT', int(env, 'PORT', 8080)),
     logLevel: env.STICKEEZ_LOG_LEVEL ?? 'info',
     trustProxy: trustProxy(env.STICKEEZ_TRUST_PROXY),
     maxBlobBytesCeiling: int(env, 'STICKEEZ_MAX_BLOB_KB', 4096) * 1024,
@@ -90,6 +99,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     refreshTokenTtlDays: 60,
     argon2: { memoryCost: 64 * 1024, timeCost: 3 },
     syncAuthDeadlineMs: AUTH_DEADLINE_MS,
+    syncPingIntervalMs: 25_000,
+    database: { kind: 'sqlite', file: '' }, // set below
   };
+  base.database = databaseTarget(env, base.dataDir);
   return { ...base, ...overrides, publicUrl: base.publicUrl, origin: base.origin, rpId: base.rpId };
+}
+
+function databaseTarget(env: NodeJS.ProcessEnv, dataDir: string): DatabaseTarget {
+  const url = env.STICKEEZ_DATABASE_URL || env.DATABASE_URL;
+  if (!url) return { kind: 'sqlite', file: dbPath(dataDir) };
+  if (!/^postgres(ql)?:\/\//.test(url)) throw new Error('STICKEEZ_DATABASE_URL must be a postgres:// URL');
+  const ssl = env.STICKEEZ_DATABASE_SSL;
+  if (ssl !== undefined && ssl !== '' && ssl !== 'off' && ssl !== 'verify' && ssl !== 'no-verify') {
+    throw new Error('STICKEEZ_DATABASE_SSL must be off, verify or no-verify');
+  }
+  // Default: encrypted but unverified for remote hosts (Heroku Postgres certificates don't chain to
+  // a public root), plain for a database on this machine.
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname);
+  return { kind: 'postgres', url, ssl: ssl || (local ? 'off' : 'no-verify') };
 }

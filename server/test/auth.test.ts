@@ -16,7 +16,7 @@ describe('first admin setup', () => {
   const tokenOf = (url: string) => new URL(url).hash.split('=')[1]!;
 
   it('creates an uninitialized admin once', async () => {
-    const token = tokenOf(createSetupLink(s.ctx.store).url);
+    const token = tokenOf((await createSetupLink(s.ctx.store)).url);
     const res = await setup(token);
     expect(res.statusCode).toBe(200);
     expect(json(res).user).toMatchObject({ username: 'admin', role: 'admin', initialized: false });
@@ -25,12 +25,12 @@ describe('first admin setup', () => {
 
   it('refuses a second admin even with a fresh link', async () => {
     await createAdmin(s);
-    const res = await setup(tokenOf(createSetupLink(s.ctx.store).url), PASSWORD, 'admin2');
+    const res = await setup(tokenOf((await createSetupLink(s.ctx.store)).url), PASSWORD, 'admin2');
     expect(res.statusCode).toBe(400);
   });
 
   it("rejects weak passwords without burning the link", async () => {
-    const token = tokenOf(createSetupLink(s.ctx.store).url);
+    const token = tokenOf((await createSetupLink(s.ctx.store)).url);
     for (const pw of ['short', 'aaaaaaaaaaaaaaaa', 'Password1234', '1qaz2wsx3edc', 'admin-is-me-forever']) {
       const res = await setup(token, pw);
       expect(res.statusCode, pw).toBe(400);
@@ -49,10 +49,10 @@ describe('accounts', () => {
 
   const create = (payload: object, headers: Record<string, string> = {}) =>
     s.app.inject({ method: 'POST', url: '/v1/accounts', payload, headers });
-  const invite = () => createInvite(s.ctx.store, { role: 'user', expiresInDays: 7, createdBy: null }).code;
+  const invite = async () => (await createInvite(s.ctx.store, { role: 'user', expiresInDays: 7, createdBy: null })).code;
 
   it('creates an account from a Mac with a single-use invite', async () => {
-    const code = invite();
+    const code = await invite();
     const res = await create({ invite: code.toLowerCase(), username: 'Alice', password: PASSWORD, device: MAC });
     expect(res.statusCode).toBe(201);
     const body = json(res);
@@ -63,23 +63,23 @@ describe('accounts', () => {
   });
 
   it('refuses browsers and non-Mac devices', async () => {
-    const code = invite();
+    const code = await invite();
     const fromBrowser = await create({ invite: code, username: 'alice', password: PASSWORD, device: MAC }, { origin: ORIGIN });
     expect(json(fromBrowser).error.code).toBe('mac_required');
     const asWeb = await create({ invite: code, username: 'alice', password: PASSWORD, device: WEB });
     expect(json(asWeb).error.code).toBe('mac_required');
-    expect(s.ctx.store.usableInvite(hashInviteCode(code))).toBeDefined(); // refusals don't burn the invite
+    expect(await s.ctx.store.usableInvite(hashInviteCode(code))).toBeDefined(); // refusals don't burn the invite
   });
 
   it('refuses bad, expired and revoked invites, and taken usernames', async () => {
     expect(json(await create({ invite: 'NOPE-NOPE', username: 'alice', password: PASSWORD, device: MAC })).error.code).toBe('invalid_invite');
-    const expired = createInvite(s.ctx.store, { role: 'user', expiresInDays: 1, createdBy: null }, Date.now() - 2 * 86_400_000);
+    const expired = await createInvite(s.ctx.store, { role: 'user', expiresInDays: 1, createdBy: null }, Date.now() - 2 * 86_400_000);
     expect(json(await create({ invite: expired.code, username: 'alice', password: PASSWORD, device: MAC })).error.code).toBe('invalid_invite');
-    const revoked = createInvite(s.ctx.store, { role: 'user', expiresInDays: 1, createdBy: null });
-    s.ctx.store.revokeInvite(revoked.id);
+    const revoked = await createInvite(s.ctx.store, { role: 'user', expiresInDays: 1, createdBy: null });
+    await s.ctx.store.revokeInvite(revoked.id);
     expect(json(await create({ invite: revoked.code, username: 'alice', password: PASSWORD, device: MAC })).error.code).toBe('invalid_invite');
     await createUser(s, 'alice');
-    expect(json(await create({ invite: invite(), username: 'alice', password: PASSWORD, device: MAC })).error.code).toBe('username_taken');
+    expect(json(await create({ invite: await invite(), username: 'alice', password: PASSWORD, device: MAC })).error.code).toBe('username_taken');
   });
 
   it('only a Mac can initialize keys, and the web is refused until then', async () => {
@@ -126,13 +126,13 @@ describe('password sign-in', () => {
 
   it('rejects disabled users, including their existing tokens', async () => {
     const session = json(await login('alice', PASSWORD));
-    s.ctx.store.setDisabled(session.user.id, true);
+    await s.ctx.store.setDisabled(session.user.id, true);
     expect((await login('alice', PASSWORD)).statusCode).toBe(403);
     expect((await s.app.inject({ url: '/v1/me', headers: bearer(session.accessToken) })).statusCode).toBe(401);
   });
 
   it('enforces the device limit', async () => {
-    s.ctx.store.setQuota('default', { maxDevices: 2 });
+    await s.ctx.store.setQuota('default', { maxDevices: 2 });
     expect((await login('alice', PASSWORD)).statusCode).toBe(200);
     const third = await login('alice', PASSWORD);
     expect(json(third).error.code).toBe('device_limit');
@@ -164,12 +164,12 @@ describe('refresh tokens', () => {
     expect(retry.statusCode).toBe(200);
     const fresh = json(retry);
     expect(fresh.refreshToken).not.toBe(lost.refreshToken);
-    expect(s.ctx.store.deviceById(mac.deviceId)!.state).toBe('active');
+    expect((await s.ctx.store.deviceById(mac.deviceId))!.state).toBe('active');
     expect((await refresh(fresh.refreshToken)).statusCode).toBe(200);
 
     // Whoever holds the replaced token (it never reached the real client) is treated as a thief.
     expect((await refresh(lost.refreshToken)).statusCode).toBe(401);
-    expect(s.ctx.store.deviceById(mac.deviceId)!.state).toBe('revoked');
+    expect((await s.ctx.store.deviceById(mac.deviceId))!.state).toBe('revoked');
   });
 
   it('treats a retry as theft once the successor has been used', async () => {
@@ -177,7 +177,7 @@ describe('refresh tokens', () => {
     const next = json(await refresh(mac.refreshToken!));
     expect((await refresh(next.refreshToken)).statusCode).toBe(200);
     expect((await refresh(mac.refreshToken!)).statusCode).toBe(401);
-    expect(s.ctx.store.deviceById(mac.deviceId)!.state).toBe('revoked');
+    expect((await s.ctx.store.deviceById(mac.deviceId))!.state).toBe('revoked');
   });
 
   it('revokes the whole family and the device when an old token is reused', async () => {
@@ -191,7 +191,7 @@ describe('refresh tokens', () => {
     s.ctx.hub.closeDevice(mac.user.id, mac.deviceId);
 
     expect((await refresh(next.refreshToken)).statusCode).toBe(401); // the legitimate newest token dies too
-    expect(s.ctx.store.deviceById(mac.deviceId)!.state).toBe('revoked');
+    expect((await s.ctx.store.deviceById(mac.deviceId))!.state).toBe('revoked');
     expect((await s.app.inject({ url: '/v1/me', headers: bearer(next.accessToken) })).statusCode).toBe(401);
     expect((await socket.closed).code).toBe(CloseCode.Unauthorized);
   });
@@ -200,13 +200,13 @@ describe('refresh tokens', () => {
     const mac = await createUser(s, 'alice');
     const socket = await Client.connect(s, mac.accessToken);
     await refresh(mac.refreshToken!);
-    const row = s.ctx.store.refreshByHash((await import('../src/util.js')).sha256(mac.refreshToken!))!;
-    s.ctx.store.db.prepare('UPDATE refresh_tokens SET used_at = ? WHERE id = ?').run(Date.now() - REFRESH_GRACE_MS - 1, row.id);
+    const row = (await s.ctx.store.refreshByHash((await import('../src/util.js')).sha256(mac.refreshToken!)))!;
+    await s.ctx.store.db.run('UPDATE refresh_tokens SET used_at = ? WHERE id = ?', [Date.now() - REFRESH_GRACE_MS - 1, row.id]);
 
     expect((await refresh(mac.refreshToken!)).statusCode).toBe(401);
     expect(await socket.next('revoked')).toEqual({ type: 'revoked' });
     expect((await socket.closed).code).toBe(CloseCode.Unauthorized);
-    expect(s.ctx.store.auditFor(mac.user.id).map((e) => e.event)).toContain('refresh_reuse');
+    expect((await s.ctx.store.auditFor(mac.user.id)).map((e) => e.event)).toContain('refresh_reuse');
   });
 
   it('web refresh uses the HttpOnly cookie and needs a same-origin request', async () => {

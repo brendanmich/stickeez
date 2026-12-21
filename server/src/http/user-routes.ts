@@ -38,26 +38,26 @@ export function userRoutes(app: FastifyInstance, ctx: Ctx): void {
       logId: user.log_id,
       headSeq: user.head_seq,
       usage: { usedBytes: user.used_bytes, usedBlobs: user.used_blobs },
-      quota: store.effectiveQuota(user.id),
+      quota: await store.effectiveQuota(user.id),
     };
   });
 
   app.get('/v1/devices', async (req) => {
     const { user, device } = auth(req);
-    return { devices: store.forUser(user.id).devices().map((d) => deviceSummary(d, device.id)) };
+    return { devices: (await store.forUser(user.id).devices()).map((d) => deviceSummary(d, device.id)) };
   });
 
   app.delete('/v1/devices/:id', async (req, reply) => {
     const { user, device } = auth(req);
     const { id } = req.params as { id: string };
-    if (!store.forUser(user.id).revokeDevice(id)) throw new ApiError(404, ErrorCode.NotFound, 'No such device');
+    if (!(await store.forUser(user.id).revokeDevice(id))) throw new ApiError(404, ErrorCode.NotFound, 'No such device');
     ctx.hub.closeDevice(user.id, id);
-    store.audit({ event: 'device_revoked', userId: user.id, deviceId: device.id, detail: { revoked: id }, ...clientInfo(req) });
+    await store.audit({ event: 'device_revoked', userId: user.id, deviceId: device.id, detail: { revoked: id }, ...clientInfo(req) });
     return reply.code(204).send();
   });
 
   app.get('/v1/passkeys', async (req) => {
-    const passkeys = store.forUser(auth(req).user.id).passkeys();
+    const passkeys = await store.forUser(auth(req).user.id).passkeys();
     return {
       passkeys: passkeys.map((p) => ({
         credentialId: p.credential_id,
@@ -72,22 +72,22 @@ export function userRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.delete('/v1/passkeys/:credentialId', async (req, reply) => {
     const { user, device } = auth(req);
     const { credentialId } = req.params as { credentialId: string };
-    if (!store.forUser(user.id).deletePasskey(credentialId)) throw new ApiError(404, ErrorCode.NotFound, 'No such passkey');
-    store.audit({ event: 'passkey_removed', userId: user.id, deviceId: device.id, ...clientInfo(req) });
+    if (!(await store.forUser(user.id).deletePasskey(credentialId))) throw new ApiError(404, ErrorCode.NotFound, 'No such passkey');
+    await store.audit({ event: 'passkey_removed', userId: user.id, deviceId: device.id, ...clientInfo(req) });
     return reply.code(204).send();
   });
 
   // Wrapped account keys. The server stores them but can't open them (§8.3).
   app.get('/v1/keys/envelopes', async (req) => {
     const { user } = auth(req);
-    return { epoch: user.key_epoch, envelopes: user.key_epoch === null ? [] : store.forUser(user.id).envelopes(user.key_epoch) };
+    return { epoch: user.key_epoch, envelopes: user.key_epoch === null ? [] : await store.forUser(user.id).envelopes(user.key_epoch) };
   });
 
   app.put('/v1/keys/envelopes', async (req) => {
     const { user, device } = auth(req);
     const body = parse(PutEnvelopesReq, req.body);
-    const { initialized } = store.forUser(user.id).putEnvelopes(body.epoch, body.envelopes, device);
-    if (initialized) store.audit({ event: 'keys_initialized', userId: user.id, deviceId: device.id, ...clientInfo(req) });
+    const { initialized } = await store.forUser(user.id).putEnvelopes(body.epoch, body.envelopes, device);
+    if (initialized) await store.audit({ event: 'keys_initialized', userId: user.id, deviceId: device.id, ...clientInfo(req) });
     return { epoch: body.epoch, initialized };
   });
 
@@ -95,7 +95,7 @@ export function userRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.get('/v1/log', async (req) => {
     const { user } = auth(req);
     const q = parse(LogQuery, req.query);
-    const page = store.forUser(user.id).pull(q.after, q.limit);
+    const page = await store.forUser(user.id).pull(q.after, q.limit);
     return { logId: user.log_id, ...page };
   });
 }

@@ -1,0 +1,5 @@
+# Heroku (container stack): builds the same image as Docker Compose. Data goes to Heroku Postgres
+# (DATABASE_URL), because a dyno's disk is wiped on every restart. See docs/setup/heroku.md.
+build:
+  docker:
+    web: deploy/Dockerfile

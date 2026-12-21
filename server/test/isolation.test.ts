@@ -55,7 +55,7 @@ describe('cross-user isolation', () => {
     a.send({ type: 'purge', docId: shared });
     expect(await a.next('purged')).toMatchObject({ docId: shared, removed: 0 });
     expect(await b.pullAll()).toHaveLength(2);
-    expect(s.ctx.store.userById(bob.user.id)!.used_blobs).toBe(2);
+    expect((await s.ctx.store.userById(bob.user.id))!.used_blobs).toBe(2);
     a.close();
     b.close();
   });
@@ -73,7 +73,7 @@ describe('cross-user isolation', () => {
     await a.push({ docId: shared, kind: 'snapshot', coversSeq: 1 });
     await a.next('ack');
     expect(await b.pullAll()).toHaveLength(3);
-    expect(s.ctx.store.userById(bob.user.id)).toMatchObject({ used_blobs: 3, used_bytes: 1500 });
+    expect(await s.ctx.store.userById(bob.user.id)).toMatchObject({ used_blobs: 3, used_bytes: 1500 });
     a.close();
     b.close();
   });
@@ -83,7 +83,7 @@ describe('cross-user isolation', () => {
     const alice = await loginWeb(s, 'alice');
     const bob = await createUser(s, 'bob');
     const bobCred = 'Ym9icy1wYXNza2V5LWlk';
-    s.ctx.store.forUser(bob.user.id).addPasskey({ credentialId: bobCred, publicKey: new Uint8Array(65), counter: 0, backedUp: false, deviceId: bob.deviceId });
+    await s.ctx.store.forUser(bob.user.id).addPasskey({ credentialId: bobCred, publicKey: new Uint8Array(65), counter: 0, backedUp: false, deviceId: bob.deviceId });
     const h = bearer(alice.accessToken);
     expect((await s.app.inject({ method: 'DELETE', url: `/v1/passkeys/${bobCred}`, headers: h })).statusCode).toBe(404);
     const wrap = await s.app.inject({
@@ -93,7 +93,7 @@ describe('cross-user isolation', () => {
       payload: { epoch: 1, envelopes: [{ kind: 'passkey_prf', credentialId: bobCred, envelope: fakeCiphertext(80) }] },
     });
     expect(wrap.statusCode).toBe(400);
-    expect(s.ctx.store.forUser(bob.user.id).passkeys()).toHaveLength(1);
+    expect(await s.ctx.store.forUser(bob.user.id).passkeys()).toHaveLength(1);
   });
 
   it("doesn't relay pushes to another user's devices", async () => {
@@ -122,7 +122,7 @@ describe('cross-user isolation', () => {
 
     const revoke = await s.app.inject({ method: 'DELETE', url: `/v1/devices/${bob.deviceId}`, headers: h });
     expect(revoke.statusCode).toBe(404);
-    expect(s.ctx.store.deviceById(bob.deviceId)!.state).toBe('active');
+    expect((await s.ctx.store.deviceById(bob.deviceId))!.state).toBe('active');
 
     const devices = json((await s.app.inject({ url: '/v1/devices', headers: h }))).devices;
     expect(devices.map((d: { id: string }) => d.id)).toEqual([alice.deviceId]);
@@ -137,7 +137,7 @@ describe('cross-user isolation', () => {
 
     const envs = json(await s.app.inject({ url: '/v1/keys/envelopes', headers: h }));
     expect(envs.envelopes).toHaveLength(1);
-    const bobEnvs = s.ctx.store.forUser(bob.user.id).envelopes(1);
+    const bobEnvs = await s.ctx.store.forUser(bob.user.id).envelopes(1);
     expect(envs.envelopes[0].envelope).not.toBe(bobEnvs[0]!.envelope);
   });
 

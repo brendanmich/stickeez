@@ -11,7 +11,7 @@ describe('quotas', () => {
 
   it('rejects blobs over the size limit', async () => {
     const mac = await createUser(s, 'alice');
-    s.ctx.store.setQuota(mac.user.id, { maxBlobBytes: 1000 });
+    await s.ctx.store.setQuota(mac.user.id, { maxBlobBytes: 1000 });
     const c = await Client.connect(s, mac.accessToken);
     await c.push({ docId: docId(), ciphertext: fakeCiphertext(1001) });
     expect((await c.next('error')).code).toBe('blob_too_large');
@@ -22,7 +22,7 @@ describe('quotas', () => {
 
   it('rejects pushes past the byte quota, reports usage, and stores nothing', async () => {
     const mac = await createUser(s, 'alice');
-    s.ctx.store.setQuota(mac.user.id, { maxBytes: 2500 });
+    await s.ctx.store.setQuota(mac.user.id, { maxBytes: 2500 });
     const c = await Client.connect(s, mac.accessToken);
     for (let i = 0; i < 2; i++) await c.push({ docId: docId(), ciphertext: fakeCiphertext(1000) });
     await c.next('ack');
@@ -30,13 +30,13 @@ describe('quotas', () => {
     const id = await c.push({ docId: docId(), ciphertext: fakeCiphertext(1000) });
     expect(await c.next('error')).toMatchObject({ clientId: id, code: 'quota_exceeded' });
     expect(await c.next('quota')).toMatchObject({ usedBytes: 2000, maxBytes: 2500 });
-    expect(s.ctx.store.userById(mac.user.id)).toMatchObject({ used_bytes: 2000, used_blobs: 2, head_seq: 2 });
+    expect(await s.ctx.store.userById(mac.user.id)).toMatchObject({ used_bytes: 2000, used_blobs: 2, head_seq: 2 });
     c.close();
   });
 
   it('rejects pushes past the blob-count quota', async () => {
     const mac = await createUser(s, 'alice');
-    s.ctx.store.setQuota(mac.user.id, { maxBlobs: 2 });
+    await s.ctx.store.setQuota(mac.user.id, { maxBlobs: 2 });
     const c = await Client.connect(s, mac.accessToken);
     for (let i = 0; i < 3; i++) await c.push({ docId: docId() });
     await c.next('ack');
@@ -47,7 +47,7 @@ describe('quotas', () => {
 
   it('still allows a compacting snapshot when full, and rolls back one that would not fit', async () => {
     const mac = await createUser(s, 'alice');
-    s.ctx.store.setQuota(mac.user.id, { maxBytes: 3000 });
+    await s.ctx.store.setQuota(mac.user.id, { maxBytes: 3000 });
     const c = await Client.connect(s, mac.accessToken);
     const doc = docId();
     for (let i = 0; i < 3; i++) await c.push({ docId: doc, ciphertext: fakeCiphertext(1000) });
@@ -60,13 +60,13 @@ describe('quotas', () => {
 
     await c.push({ docId: doc, kind: 'snapshot', coversSeq: 3, ciphertext: fakeCiphertext(1500) });
     expect((await c.next('ack')).seq).toBe(4);
-    expect(s.ctx.store.userById(mac.user.id)).toMatchObject({ used_bytes: 1500, used_blobs: 1 });
+    expect(await s.ctx.store.userById(mac.user.id)).toMatchObject({ used_bytes: 1500, used_blobs: 1 });
     c.close();
   });
 
   it('limits pushes per device per minute', async () => {
     const mac = await createUser(s, 'alice');
-    s.ctx.store.setQuota(mac.user.id, { pushPerMinute: 3 });
+    await s.ctx.store.setQuota(mac.user.id, { pushPerMinute: 3 });
     const c = await Client.connect(s, mac.accessToken);
     for (let i = 0; i < 4; i++) await c.push({ docId: docId() });
     for (let i = 0; i < 3; i++) await c.next('ack');

@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import WebSocket from 'ws';
@@ -7,7 +10,8 @@ import { buildApp } from '../src/app.js';
 import { createInvite, createSetupLink } from '../src/admin.js';
 import { loadConfig, type Config } from '../src/config.js';
 import type { Ctx } from '../src/context.js';
-import { openDb } from '../src/db/db.js';
+import pg from 'pg';
+import { openPostgres, openSqlite, type Database } from '../src/db/db.js';
 
 export const ORIGIN = 'http://localhost:3999';
 export const PASSWORD = 'plum-Orbit-7-quiet-lantern';
@@ -15,6 +19,44 @@ export const MAC = { kind: 'mac', name: 'Test MacBook' } as const;
 export const WEB = { kind: 'web', name: 'Test iPhone' } as const;
 
 export type TestServer = { app: FastifyInstance; ctx: Ctx; wsUrl: string; close: () => Promise<void> };
+
+/**
+ * Set STICKEEZ_TEST_DATABASE_URL (e.g. postgres://postgres:postgres@localhost:5432/postgres) to run
+ * the suite against Postgres: each test server gets its own schema, dropped when it closes.
+ * Otherwise every server gets an in-memory SQLite database.
+ */
+export const POSTGRES_URL = process.env.STICKEEZ_TEST_DATABASE_URL;
+
+/**
+ * A database that can be opened (and reopened) for one test: a temporary SQLite file, or a fresh
+ * Postgres schema. `cleanup` deletes it.
+ */
+export function scratchDatabase(): { open: () => Promise<Database>; cleanup: () => Promise<void> } {
+  if (!POSTGRES_URL) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stickeez-db-'));
+    return { open: () => openSqlite(path.join(dir, 'test.db')), cleanup: async () => fs.rmSync(dir, { recursive: true, force: true }) };
+  }
+  const schema = `t_${randomBytes(8).toString('hex')}`;
+  return {
+    open: () => openPostgres({ kind: 'postgres', url: POSTGRES_URL, ssl: 'off', schema }),
+    cleanup: async () => {
+      const client = new pg.Client({ connectionString: POSTGRES_URL });
+      await client.connect();
+      try {
+        await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      } finally {
+        await client.end();
+      }
+    },
+  };
+}
+
+/** A test server's database: in-memory SQLite, or a fresh Postgres schema. */
+export async function testDatabase(): Promise<{ db: Database; drop: () => Promise<void> }> {
+  if (!POSTGRES_URL) return { db: await openSqlite(':memory:'), drop: async () => {} };
+  const scratch = scratchDatabase();
+  return { db: await scratch.open(), drop: scratch.cleanup };
+}
 
 export async function startServer(overrides: Partial<Config> = {}, logger: boolean | object = false): Promise<TestServer> {
   const config = loadConfig(
@@ -27,10 +69,11 @@ export async function startServer(overrides: Partial<Config> = {}, logger: boole
       ...overrides,
     },
   );
-  const { app, ctx } = await buildApp(config, openDb(':memory:'), { logger });
+  const { db, drop } = await testDatabase();
+  const { app, ctx } = await buildApp(config, db, { logger });
   await app.listen({ host: '127.0.0.1', port: 0 });
   const { port } = app.server.address() as AddressInfo;
-  return { app, ctx, wsUrl: `ws://127.0.0.1:${port}/v1/sync`, close: () => app.close() };
+  return { app, ctx, wsUrl: `ws://127.0.0.1:${port}/v1/sync`, close: async () => (await app.close(), await drop()) };
 }
 
 export function json<T = any>(res: { body: string }): T {
@@ -42,14 +85,14 @@ export const fakeCiphertext = (bytes = 300, fill?: string) =>
   (fill ? Buffer.alloc(bytes, fill) : randomBytes(bytes)).toString('base64url');
 
 export async function createAdmin(s: TestServer, username = 'admin'): Promise<void> {
-  const token = new URL(createSetupLink(s.ctx.store).url).hash.split('=')[1]!;
+  const token = new URL((await createSetupLink(s.ctx.store)).url).hash.split('=')[1]!;
   const res = await s.app.inject({ method: 'POST', url: '/v1/setup', payload: { token, username, password: PASSWORD } });
   if (res.statusCode !== 200) throw new Error(`setup failed: ${res.body}`);
 }
 
 /** Creates an account from a "Mac" with an invite, initializes its keys, and returns the Mac session. */
 export async function createUser(s: TestServer, username: string, opts: { initialize?: boolean; role?: 'admin' | 'user' } = {}): Promise<SessionRes> {
-  const { code } = createInvite(s.ctx.store, { role: opts.role ?? 'user', expiresInDays: 7, createdBy: null });
+  const { code } = await createInvite(s.ctx.store, { role: opts.role ?? 'user', expiresInDays: 7, createdBy: null });
   const res = await s.app.inject({
     method: 'POST',
     url: '/v1/accounts',
@@ -101,8 +144,8 @@ export class Client {
     this.closed = new Promise((resolve) => ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() })));
   }
 
-  static async open(url: string, headers: Record<string, string> = {}): Promise<Client> {
-    const ws = new WebSocket(url, { headers });
+  static async open(url: string, headers: Record<string, string> = {}, opts: { autoPong?: boolean } = {}): Promise<Client> {
+    const ws = new WebSocket(url, { headers, ...opts });
     await new Promise<void>((resolve, reject) => {
       ws.once('open', () => resolve());
       ws.once('error', reject);

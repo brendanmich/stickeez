@@ -53,14 +53,14 @@ export async function registrationOptions(
   challenges: ChallengeStore,
   scope: UserScope,
 ): Promise<{ challengeId: string; options: PublicKeyCredentialCreationOptionsJSON }> {
-  const user = scope.user();
+  const user = await scope.user();
   const options = await generateRegistrationOptions({
     rpName: 'stickeez',
     rpID: config.rpId,
     userName: user.username,
     userID: new TextEncoder().encode(user.id),
     attestationType: 'none',
-    excludeCredentials: scope.passkeys().map((p) => ({ id: p.credential_id, transports: transports(p) })),
+    excludeCredentials: (await scope.passkeys()).map((p) => ({ id: p.credential_id, transports: transports(p) })),
     authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
   });
   return { challengeId: challenges.put({ challenge: options.challenge, purpose: 'register', userId: user.id }), options };
@@ -84,7 +84,7 @@ export async function verifyRegistration(
   }).catch(() => ({ verified: false as const }));
   if (!result.verified) throw new ApiError(400, ErrorCode.BadRequest, 'Passkey could not be verified');
   const { credential, credentialBackedUp } = result.registrationInfo;
-  scope.addPasskey({
+  await scope.addPasskey({
     credentialId: credential.id,
     publicKey: credential.publicKey,
     counter: credential.counter,

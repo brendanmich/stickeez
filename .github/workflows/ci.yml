@@ -11,6 +11,12 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -21,10 +27,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      - name: Server tests on Postgres
+        run: pnpm --filter @stickeez/server test
+        env:
+          STICKEEZ_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       - run: pnpm build
 
   docker:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f deploy/Dockerfile -t stickeez:ci .
@@ -36,6 +52,16 @@ jobs:
           docker logs smoke 2>&1 | grep -q 'setup#setup='
           docker run --rm -e STICKEEZ_PUBLIC_URL=http://localhost:8080 stickeez:ci dist/cli.js user invite --json | grep -q '"code"'
           docker rm -f smoke
+      - name: Smoke test the image as Heroku runs it (PORT, DATABASE_URL)
+        run: |
+          docker run -d --name heroku --network host -e PORT=5000 -e STICKEEZ_PUBLIC_URL=http://localhost:5000 \
+            -e DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres -e STICKEEZ_DATABASE_SSL=off stickeez:ci
+          for i in $(seq 1 30); do curl -fsS localhost:5000/healthz && break; sleep 1; done
+          curl -fsS localhost:5000/healthz | grep '"ok":true'
+          docker logs heroku 2>&1 | grep -q 'setup#setup='
+          docker run --rm --network host -e STICKEEZ_PUBLIC_URL=http://localhost:5000 -e STICKEEZ_DATABASE_SSL=off \
+            -e DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres stickeez:ci dist/cli.js doctor --json | grep -q '"postgres, 0 users"'
+          docker rm -f heroku
 
   swift:
     runs-on: macos-latest

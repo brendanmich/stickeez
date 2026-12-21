@@ -18,15 +18,15 @@ const TYPES: Record<string, string> = {
   css: 'text/css; charset=utf-8',
 };
 
-export function healthWarnings(ctx: Ctx): string[] {
+export async function healthWarnings(ctx: Ctx): Promise<string[]> {
   const warnings: string[] = [];
   if (!isLocalUrl(new URL(ctx.config.publicUrl)) && !ctx.config.secureCookies) warnings.push('public URL is not https');
-  if (needsSetup(ctx.store)) warnings.push('no admin yet: open the setup link from the server log');
+  if (await needsSetup(ctx.store)) warnings.push('no admin yet: open the setup link from the server log');
   return warnings;
 }
 
 export function pageRoutes(app: FastifyInstance, ctx: Ctx): void {
-  app.get('/healthz', { config: { rateLimit: false } }, async () => ({ ok: true, version: VERSION, warnings: healthWarnings(ctx) }));
+  app.get('/healthz', { config: { rateLimit: false } }, async () => ({ ok: true, version: VERSION, warnings: await healthWarnings(ctx) }));
 
   for (const [route, file] of Object.entries(FILES)) {
     const body = fs.readFileSync(new URL(file, STATIC_DIR));

@@ -18,7 +18,7 @@ import {
   userSummary,
 } from './admin.js';
 import { loadConfig, type Config } from './config.js';
-import { backupDb, dbPath, openDb } from './db/db.js';
+import { backupDb, markRestored, openDatabase, openSqlite } from './db/db.js';
 import { Store } from './store.js';
 import { ApiError, parse } from './util.js';
 import { VERSION } from './version.js';
@@ -37,32 +37,34 @@ Usage: stickeez-server <command> [options]
   quota show [<user>]
   quota set [<user>] [--max-mb N] [--max-blobs N] [--max-blob-kb N] [--max-devices N] [--push-per-minute N]
                                      Without <user>, sets the default. Use 0 to clear an override.
-  backup <file>                      Consistent snapshot of the database (ciphertext only)
+  backup <file>                      Consistent snapshot of a SQLite database (ciphertext only)
+  mark-restored                      After restoring a Postgres backup: clients re-upload what it lacks
   doctor [--json]                    Checks config, storage, TLS, WebSocket and admin
 
 Configuration comes from the environment: STICKEEZ_PUBLIC_URL (required), STICKEEZ_DATA_DIR,
-STICKEEZ_PORT, STICKEEZ_HOST, STICKEEZ_DEFAULT_QUOTA_MB, STICKEEZ_MAX_BLOB_KB, STICKEEZ_LOG_LEVEL,
-STICKEEZ_TRUST_PROXY.
+STICKEEZ_DATABASE_URL (or DATABASE_URL; Postgres instead of SQLite), STICKEEZ_DATABASE_SSL,
+STICKEEZ_PORT (or PORT), STICKEEZ_HOST, STICKEEZ_DEFAULT_QUOTA_MB, STICKEEZ_MAX_BLOB_KB,
+STICKEEZ_LOG_LEVEL, STICKEEZ_TRUST_PROXY.
 `;
 
 function out(json: boolean, value: unknown, text: string): void {
   console.log(json ? JSON.stringify(value, null, 2) : text);
 }
 
-function withStore<T>(config: Config, fn: (store: Store) => T): T {
-  const db = openDb(dbPath(config.dataDir));
+async function withStore<T>(config: Config, fn: (store: Store) => Promise<T>): Promise<T> {
+  const db = await openDatabase(config.database);
   try {
-    return fn(new Store(db, config));
+    return await fn(new Store(db, config));
   } finally {
-    db.close();
+    await db.close();
   }
 }
 
 async function serve(config: Config): Promise<void> {
-  const db = openDb(dbPath(config.dataDir));
+  const db = await openDatabase(config.database);
   const { app, ctx } = await buildApp(config, db);
-  if (needsSetup(ctx.store)) {
-    const link = createSetupLink(ctx.store);
+  if (await needsSetup(ctx.store)) {
+    const link = await createSetupLink(ctx.store);
     app.log.warn(
       `No admin account yet. Open this one-time link within 1 hour to create it (a new one is printed on each restart):\n\n    ${link.url}\n`,
     );
@@ -77,7 +79,7 @@ async function serve(config: Config): Promise<void> {
   app.log.info(`stickeez ${VERSION} serving ${config.publicUrl}`);
 }
 
-function userCommand(config: Config, args: string[]): void {
+function userCommand(config: Config, args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -85,10 +87,10 @@ function userCommand(config: Config, args: string[]): void {
   });
   const [sub, name] = positionals;
   const json = !!values.json;
-  withStore(config, (store) => {
+  return withStore(config, async (store) => {
     switch (sub) {
       case 'list': {
-        const users = store.listUsers().map((u) => userSummary(store, u));
+        const users = await Promise.all((await store.listUsers()).map((u) => userSummary(store, u)));
         out(
           json,
           users,
@@ -102,15 +104,15 @@ function userCommand(config: Config, args: string[]): void {
       }
       case 'create': {
         if (!name) throw new Error('Usage: user create <username> [--admin]');
-        const user = store.createUser({ username: parse(Username, name), passwordHash: null, role: values.admin ? 'admin' : 'user' });
-        const link = createResetLink(store, user.id);
-        out(json, { user: userSummary(store, user), ...link }, `Created ${user.username}. Send them this one-time link to choose a password (expires in 24 hours):\n\n  ${link.url}`);
+        const user = await store.createUser({ username: parse(Username, name), passwordHash: null, role: values.admin ? 'admin' : 'user' });
+        const link = await createResetLink(store, user.id);
+        out(json, { user: await userSummary(store, user), ...link }, `Created ${user.username}. Send them this one-time link to choose a password (expires in 24 hours):\n\n  ${link.url}`);
         return;
       }
       case 'invite': {
         const days = values.days ? Number(values.days) : 7;
         if (!Number.isInteger(days) || days < 1 || days > 30) throw new Error('--days must be between 1 and 30');
-        const invite = createInvite(store, { role: values.admin ? 'admin' : 'user', expiresInDays: days, createdBy: null });
+        const invite = await createInvite(store, { role: values.admin ? 'admin' : 'user', expiresInDays: days, createdBy: null });
         out(
           json,
           invite,
@@ -120,21 +122,21 @@ function userCommand(config: Config, args: string[]): void {
       }
       case 'disable':
       case 'enable': {
-        const user = requireUser(store, name ?? '');
-        setUserDisabled(store, user, sub === 'disable');
-        out(json, userSummary(store, store.userById(user.id)!), `${user.username} ${sub}d.`);
+        const user = await requireUser(store, name ?? '');
+        await setUserDisabled(store, user, sub === 'disable');
+        out(json, await userSummary(store, (await store.userById(user.id))!), `${user.username} ${sub}d.`);
         return;
       }
       case 'delete': {
-        const user = requireUser(store, name ?? '');
+        const user = await requireUser(store, name ?? '');
         if (!values.yes) throw new Error(`This deletes ${user.username} and all their encrypted notes. Re-run with --yes.`);
-        deleteUser(store, user);
+        await deleteUser(store, user);
         out(json, { deleted: user.id }, `${user.username} deleted.`);
         return;
       }
       case 'reset-password': {
-        const user = requireUser(store, name ?? '');
-        const link = createResetLink(store, user.id);
+        const user = await requireUser(store, name ?? '');
+        const link = await createResetLink(store, user.id);
         out(json, link, `One-time link for ${user.username} (expires in 24 hours):\n\n  ${link.url}`);
         return;
       }
@@ -144,7 +146,7 @@ function userCommand(config: Config, args: string[]): void {
   });
 }
 
-function quotaCommand(config: Config, args: string[]): void {
+function quotaCommand(config: Config, args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -158,8 +160,8 @@ function quotaCommand(config: Config, args: string[]): void {
     },
   });
   const [sub, name] = positionals;
-  withStore(config, (store) => {
-    const scope = name ? requireUser(store, name).id : 'default';
+  return withStore(config, async (store) => {
+    const scope = name ? (await requireUser(store, name)).id : 'default';
     if (sub === 'set') {
       const num = (v: string | undefined, scale = 1) => (v === undefined ? undefined : Number(v) === 0 ? null : Number(v) * scale);
       const patch = parse(QuotaPatch, {
@@ -169,11 +171,15 @@ function quotaCommand(config: Config, args: string[]): void {
         maxDevices: num(values['max-devices']),
         pushPerMinute: num(values['push-per-minute']),
       });
-      store.setQuota(scope, patch);
+      await store.setQuota(scope, patch);
     } else if (sub !== 'show') {
       throw new Error('Usage: quota show|set [<user>] [options]');
     }
-    const result = { scope: name ?? 'default', overrides: store.quotaOverrides(scope), effective: store.effectiveQuota(name ? scope : null) };
+    const result = {
+      scope: name ?? 'default',
+      overrides: await store.quotaOverrides(scope),
+      effective: await store.effectiveQuota(name ? scope : null),
+    };
     out(!!values.json, result, JSON.stringify(result, null, 2));
   });
 }
@@ -190,17 +196,21 @@ async function doctor(config: Config, json: boolean): Promise<boolean> {
       checks.push({ name, ok: false, detail: e.cause?.code ?? e.cause?.message ?? (e.message || e.code) ?? String(err) });
     }
   };
-  await check('data_dir_writable', () => {
-    fs.mkdirSync(config.dataDir, { recursive: true });
-    const probe = path.join(config.dataDir, `.doctor-${process.pid}`);
-    fs.writeFileSync(probe, 'ok');
-    fs.rmSync(probe);
-    return config.dataDir;
-  });
-  await check('database', () => withStore(config, (s) => `${s.listUsers().length} users`));
+  if (config.database.kind === 'sqlite') {
+    await check('data_dir_writable', () => {
+      fs.mkdirSync(config.dataDir, { recursive: true });
+      const probe = path.join(config.dataDir, `.doctor-${process.pid}`);
+      fs.writeFileSync(probe, 'ok');
+      fs.rmSync(probe);
+      return config.dataDir;
+    });
+  }
+  await check('database', () =>
+    withStore(config, async (s) => `${config.database.kind}, ${(await s.listUsers()).length} users`),
+  );
   await check('admin_exists', () =>
-    withStore(config, (s) => {
-      if (needsSetup(s)) throw new Error('No admin yet. Restart the server and open the setup link from its log.');
+    withStore(config, async (s) => {
+      if (await needsSetup(s)) throw new Error('No admin yet. Restart the server and open the setup link from its log.');
       return 'yes';
     }),
   );
@@ -249,21 +259,34 @@ async function main(argv: string[]): Promise<number> {
       await serve(config);
       return -1; // keep running
     case 'user':
-      userCommand(config, rest);
+      await userCommand(config, rest);
       return 0;
     case 'quota':
-      quotaCommand(config, rest);
+      await quotaCommand(config, rest);
       return 0;
     case 'backup': {
       const dest = rest[0];
       if (!dest) throw new Error('Usage: backup <file>');
-      const db = openDb(dbPath(config.dataDir));
+      if (config.database.kind !== 'sqlite') {
+        throw new Error("backup is for SQLite. For Postgres use your host's backups or pg_dump, then run mark-restored after restoring one.");
+      }
+      const db = await openSqlite(config.database.file);
       try {
         await backupDb(db, path.resolve(dest));
       } finally {
-        db.close();
+        await db.close();
       }
       console.log(`Backup written to ${path.resolve(dest)}. It holds ciphertext only. Restoring it makes clients re-upload newer changes.`);
+      return 0;
+    }
+    case 'mark-restored': {
+      const db = await openDatabase(config.database);
+      try {
+        await markRestored(db);
+      } finally {
+        await db.close();
+      }
+      console.log('Marked as restored. On its next start the server resets every log, and clients re-upload what the backup lacks.');
       return 0;
     }
     case 'doctor':

@@ -93,9 +93,9 @@ export function clientInfo(req: FastifyRequest): { ip: string; userAgent?: strin
 export async function sessionFromToken(ctx: Ctx, token: string): Promise<(Session & { expiresAt: number }) | null> {
   const claims = await ctx.tokens.verifyAccess(token);
   if (!claims) return null;
-  const device = ctx.store.deviceById(claims.deviceId);
+  const device = await ctx.store.deviceById(claims.deviceId);
   if (!device || device.user_id !== claims.userId || device.state !== 'active') return null;
-  const user = ctx.store.userById(claims.userId);
+  const user = await ctx.store.userById(claims.userId);
   if (!user || user.disabled_at !== null) return null;
   return { user, device, expiresAt: claims.expiresAt };
 }
@@ -110,8 +110,8 @@ export function requireSession(ctx: Ctx) {
     const token = bearer(req);
     const session = token ? await sessionFromToken(ctx, token) : null;
     if (!session) throw unauthorized();
-    ctx.store.touchDevice(session.device.id);
-    ctx.store.touchUser(session.user.id);
+    await ctx.store.touchDevice(session.device.id);
+    await ctx.store.touchUser(session.user.id);
     req.auth = { user: session.user, device: session.device };
   };
 }

@@ -26,6 +26,8 @@ class SyncConnection {
   private closed = false;
   private authTimer: NodeJS.Timeout | undefined;
   private expiryTimer: NodeJS.Timeout | undefined;
+  private pingTimer: NodeJS.Timeout | undefined;
+  private ponged = true;
   /** Messages are handled strictly in order. */
   private queue: Promise<void> = Promise.resolve();
 
@@ -37,6 +39,12 @@ class SyncConnection {
 
   start(): void {
     this.authTimer = setTimeout(() => this.socket.close(CloseCode.AuthTimeout, 'auth timeout'), this.ctx.config.syncAuthDeadlineMs);
+    this.socket.on('pong', () => (this.ponged = true));
+    this.pingTimer = setInterval(() => {
+      if (!this.ponged) return this.socket.terminate(); // no answer since the last ping: gone
+      this.ponged = false;
+      this.socket.ping();
+    }, this.ctx.config.syncPingIntervalMs);
     this.socket.on('message', (data, isBinary) => {
       this.queue = this.queue.then(() => this.onMessage(data.toString(), isBinary)).catch((err) => {
         this.log.error({ err }, 'sync handler failed');
@@ -47,6 +55,7 @@ class SyncConnection {
       this.closed = true;
       clearTimeout(this.authTimer);
       clearTimeout(this.expiryTimer);
+      clearInterval(this.pingTimer);
       if (this.conn) this.ctx.hub.remove(this.conn);
     });
   }
@@ -68,7 +77,7 @@ class SyncConnection {
       return;
     }
     // Revocations and disables made elsewhere (e.g. by the CLI) take effect on the next message.
-    const session = this.currentSession();
+    const session = await this.currentSession();
     if (!session) {
       this.socket.close(CloseCode.Unauthorized, 'session ended');
       return;
@@ -96,7 +105,7 @@ class SyncConnection {
     clearTimeout(this.authTimer);
     this.conn = { socket: this.socket, userId: session.user.id, deviceId: session.device.id };
     this.ctx.hub.add(this.conn);
-    this.ctx.store.touchDevice(session.device.id);
+    await this.ctx.store.touchDevice(session.device.id);
     send(this.socket, {
       type: 'hello',
       logId: session.user.log_id,
@@ -106,28 +115,32 @@ class SyncConnection {
     });
   }
 
-  private currentSession(): Session | undefined {
-    const device = this.ctx.store.deviceById(this.conn!.deviceId);
-    const user = this.ctx.store.userById(this.conn!.userId);
+  private async currentSession(): Promise<Session | undefined> {
+    const device = await this.ctx.store.deviceById(this.conn!.deviceId);
+    const user = await this.ctx.store.userById(this.conn!.userId);
     if (!device || device.state !== 'active' || !user || user.disabled_at !== null) return undefined;
     return { user, device };
   }
 
-  private pull(session: Session, after: number, limit: number): void {
-    const page = this.ctx.store.forUser(session.user.id).pull(after, limit);
+  private async pull(session: Session, after: number, limit: number): Promise<void> {
+    const page = await this.ctx.store.forUser(session.user.id).pull(after, limit);
     send(this.socket, { type: 'blobs', blobs: page.blobs, live: false });
     if (!page.more) send(this.socket, { type: 'caughtUp', seq: page.headSeq });
   }
 
-  private push(session: Session, msg: PushMsg): void {
+  private push(session: Session, msg: PushMsg): Promise<void> {
+    return this.ctx.hub.serialize(session.user.id, () => this.pushNow(session, msg));
+  }
+
+  private async pushNow(session: Session, msg: PushMsg): Promise<void> {
     const { store, hub } = this.ctx;
-    const quota = store.effectiveQuota(session.user.id);
+    const quota = await store.effectiveQuota(session.user.id);
     try {
       if (!this.withinPushRate(session.device.id, quota.pushPerMinute)) {
         throw new ApiError(429, ErrorCode.RateLimited, `More than ${quota.pushPerMinute} pushes a minute`);
       }
       const ciphertext = Buffer.from(msg.ciphertext, 'base64url');
-      const { seq, usedBytes, usedBlobs } = store.forUser(session.user.id).push({
+      const { seq, usedBytes, usedBlobs } = await store.forUser(session.user.id).push({
         docId: msg.docId,
         kind: msg.kind,
         epoch: msg.epoch,
@@ -153,14 +166,14 @@ class SyncConnection {
       if (!(err instanceof ApiError)) throw err;
       send(this.socket, { type: 'error', clientId: msg.clientId, code: err.code, message: err.message });
       if (err.code === ErrorCode.QuotaExceeded) {
-        const user = store.userById(session.user.id)!;
+        const user = (await store.userById(session.user.id))!;
         send(this.socket, { type: 'quota', usedBytes: user.used_bytes, maxBytes: quota.maxBytes, usedBlobs: user.used_blobs, maxBlobs: quota.maxBlobs });
       }
     }
   }
 
-  private purge(session: Session, docId: string): void {
-    const removed = this.ctx.store.forUser(session.user.id).purge(docId);
+  private async purge(session: Session, docId: string): Promise<void> {
+    const removed = await this.ctx.store.forUser(session.user.id).purge(docId);
     send(this.socket, { type: 'purged', docId, removed });
   }
 

@@ -10,5 +10,11 @@
     "@automerge/automerge": "^3.6.0",
     "@stickeez/crypto": "workspace:*"
   },
-  "devDependencies": { "@types/node": "^24", "tsx": "^4.23.16", "typescript": "^7.1.2" }
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
 }

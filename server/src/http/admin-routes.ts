@@ -12,82 +12,86 @@ export function adminRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.addHook('preHandler', requireAdmin(ctx));
 
   const target = (params: unknown) => requireUser(store, (params as { id: string }).id);
-  const audit = (req: Parameters<typeof auth>[0], event: string, detail: Record<string, unknown>) => {
+  const audit = async (req: Parameters<typeof auth>[0], event: string, detail: Record<string, unknown>) => {
     const { user, device } = auth(req);
-    store.audit({ event, userId: user.id, deviceId: device.id, detail, ...clientInfo(req) });
+    await store.audit({ event, userId: user.id, deviceId: device.id, detail, ...clientInfo(req) });
   };
+  const quotas = async (userId: string | null) => ({
+    overrides: await store.quotaOverrides(userId ?? 'default'),
+    effective: await store.effectiveQuota(userId),
+  });
 
-  app.get('/v1/admin/users', async () => ({ users: store.listUsers().map((u) => userSummary(store, u)) }));
+  app.get('/v1/admin/users', async () => ({
+    users: await Promise.all((await store.listUsers()).map((u) => userSummary(store, u))),
+  }));
 
   app.post('/v1/admin/users/:id/disable', async (req) => {
-    const user = target(req.params);
-    setUserDisabled(store, user, true, ctx);
-    audit(req, 'admin_disable_user', { target: user.id });
-    return userSummary(store, store.userById(user.id)!);
+    const user = await target(req.params);
+    await setUserDisabled(store, user, true, ctx);
+    await audit(req, 'admin_disable_user', { target: user.id });
+    return userSummary(store, (await store.userById(user.id))!);
   });
 
   app.post('/v1/admin/users/:id/enable', async (req) => {
-    const user = target(req.params);
-    setUserDisabled(store, user, false, ctx);
-    audit(req, 'admin_enable_user', { target: user.id });
-    return userSummary(store, store.userById(user.id)!);
+    const user = await target(req.params);
+    await setUserDisabled(store, user, false, ctx);
+    await audit(req, 'admin_enable_user', { target: user.id });
+    return userSummary(store, (await store.userById(user.id))!);
   });
 
   app.delete('/v1/admin/users/:id', async (req, reply) => {
-    const user = target(req.params);
-    deleteUser(store, user, ctx);
-    audit(req, 'admin_delete_user', { target: user.id, username: user.username });
+    const user = await target(req.params);
+    await deleteUser(store, user, ctx);
+    await audit(req, 'admin_delete_user', { target: user.id, username: user.username });
     return reply.code(204).send();
   });
 
   app.post('/v1/admin/users/:id/reset-password', async (req) => {
-    const user = target(req.params);
-    audit(req, 'admin_reset_password', { target: user.id });
+    const user = await target(req.params);
+    await audit(req, 'admin_reset_password', { target: user.id });
     return createResetLink(store, user.id);
   });
 
   app.get('/v1/admin/users/:id/devices', async (req) => {
-    return { devices: store.forUser(target(req.params).id).devices().map((d) => deviceSummary(d)) };
+    const user = await target(req.params);
+    return { devices: (await store.forUser(user.id).devices()).map((d) => deviceSummary(d)) };
   });
 
   app.delete('/v1/admin/users/:id/devices/:deviceId', async (req, reply) => {
-    const user = target(req.params);
+    const user = await target(req.params);
     const { deviceId } = req.params as { deviceId: string };
-    if (!store.forUser(user.id).revokeDevice(deviceId)) throw new ApiError(404, ErrorCode.NotFound, 'No such device');
+    if (!(await store.forUser(user.id).revokeDevice(deviceId))) throw new ApiError(404, ErrorCode.NotFound, 'No such device');
     ctx.hub.closeDevice(user.id, deviceId);
-    audit(req, 'admin_revoke_device', { target: user.id, revoked: deviceId });
+    await audit(req, 'admin_revoke_device', { target: user.id, revoked: deviceId });
     return reply.code(204).send();
   });
 
-  app.get('/v1/admin/users/:id/quota', async (req) => {
-    const user = target(req.params);
-    return { overrides: store.quotaOverrides(user.id), effective: store.effectiveQuota(user.id) };
-  });
+  app.get('/v1/admin/users/:id/quota', async (req) => quotas((await target(req.params)).id));
 
   app.put('/v1/admin/users/:id/quota', async (req) => {
-    const user = target(req.params);
-    store.setQuota(user.id, parse(QuotaPatch, req.body));
-    audit(req, 'admin_set_quota', { target: user.id });
-    return { overrides: store.quotaOverrides(user.id), effective: store.effectiveQuota(user.id) };
+    const user = await target(req.params);
+    await store.setQuota(user.id, parse(QuotaPatch, req.body));
+    await audit(req, 'admin_set_quota', { target: user.id });
+    return quotas(user.id);
   });
 
-  app.get('/v1/admin/quota', async () => ({ overrides: store.quotaOverrides('default'), effective: store.effectiveQuota(null) }));
+  app.get('/v1/admin/quota', async () => quotas(null));
 
   app.put('/v1/admin/quota', async (req) => {
-    store.setQuota('default', parse(QuotaPatch, req.body));
-    audit(req, 'admin_set_default_quota', {});
-    return { overrides: store.quotaOverrides('default'), effective: store.effectiveQuota(null) };
+    await store.setQuota('default', parse(QuotaPatch, req.body));
+    await audit(req, 'admin_set_default_quota', {});
+    return quotas(null);
   });
 
   app.post('/v1/admin/invites', async (req, reply) => {
     const body = parse(CreateInviteReq, req.body ?? {});
-    const invite = createInvite(store, { ...body, createdBy: auth(req).user.id });
-    audit(req, 'admin_create_invite', { invite: invite.id, role: invite.role });
+    const invite = await createInvite(store, { ...body, createdBy: auth(req).user.id });
+    await audit(req, 'admin_create_invite', { invite: invite.id, role: invite.role });
     return reply.code(201).send(invite);
   });
 
   app.get('/v1/admin/invites', async () => ({
-    invites: store.listInvites().map((i) => ({
+    invites: (await store.listInvites()).map((i) => ({
       id: i.id,
       role: i.role,
       createdAt: i.created_at,
@@ -100,8 +104,8 @@ export function adminRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   app.delete('/v1/admin/invites/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
-    if (!store.revokeInvite(id)) throw new ApiError(404, ErrorCode.NotFound, 'No unused invite with that ID');
-    audit(req, 'admin_revoke_invite', { invite: id });
+    if (!(await store.revokeInvite(id))) throw new ApiError(404, ErrorCode.NotFound, 'No unused invite with that ID');
+    await audit(req, 'admin_revoke_invite', { invite: id });
     return reply.code(204).send();
   });
 }

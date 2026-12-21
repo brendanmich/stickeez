@@ -404,9 +404,15 @@ changed ranges in place, so they survive.
 
 ## 7. Server (`server/`)
 
-**Stack:** Node 24 LTS, TypeScript, Fastify (HTTP + static PWA), `ws`, `better-sqlite3`, `@node-rs/argon2`,
+**Stack:** Node 24 LTS, TypeScript, Fastify (HTTP + static PWA), `ws`, `better-sqlite3`, `pg`, `@node-rs/argon2`,
 `jose` (JWT), `@simplewebauthn/server`, `zod`, `pino`, `vitest`. **No Automerge and no content
 crypto.** The server never holds a key that can decrypt notes.
+
+**Storage:** SQLite in the data directory by default; Postgres when `STICKEEZ_DATABASE_URL` (or
+`DATABASE_URL`) is set, for hosts without a persistent disk such as Heroku. The store is written
+once against a small async interface (`server/src/db/database.ts`) in SQL both understand.
+Postgres transactions lock the rows they read and then write (`FOR UPDATE`); SQLite transactions
+are serialized. The whole server test suite runs against both.
 
 ### 7.1 Multi-user model
 
@@ -666,10 +672,15 @@ replace the `recovery` envelope.
   `STICKEEZ_DOMAIN` and run `docker compose up -d`. A trusted certificate is **required** for
   service workers, passkeys and Home Screen install.
 - **Alternatives:** Tailscale (`tailscale serve` with `*.ts.net` certificates; the phone needs
-  Tailscale connected to sync), Fly.io and Railway templates, or a bare Node install.
+  Tailscale connected to sync), Heroku (`heroku.yml`, `app.json`, Heroku Postgres;
+  `docs/setup/heroku.md`), or a bare Node install.
 - **Config:** `STICKEEZ_PUBLIC_URL` (required; used for the WebAuthn RP ID and Origin checks),
-  `STICKEEZ_DATA_DIR`, `STICKEEZ_DEFAULT_QUOTA_MB`, `STICKEEZ_MAX_BLOB_KB` (hard per-blob ceiling, default
-  4096), `STICKEEZ_LOG_LEVEL`, `STICKEEZ_TRUST_PROXY`.
+  `STICKEEZ_DATA_DIR`, `STICKEEZ_DATABASE_URL` / `DATABASE_URL` and `STICKEEZ_DATABASE_SSL`
+  (off, verify, no-verify), `STICKEEZ_PORT` / `PORT`, `STICKEEZ_DEFAULT_QUOTA_MB`,
+  `STICKEEZ_MAX_BLOB_KB` (hard per-blob ceiling, default 4096), `STICKEEZ_LOG_LEVEL`,
+  `STICKEEZ_TRUST_PROXY`.
+- **Keepalive:** the server pings every sync socket every 25 s, so proxies that drop idle
+  connections (Heroku: 55 s) don't, and a peer that misses a pong is dropped.
 - **First boot:** the server prints a one-time admin setup URL to its logs. An AI assistant running
   the deployment passes this URL to the human, who opens it and picks the admin password
   themselves. The URL expires after first use or after 1 hour.
@@ -678,7 +689,8 @@ replace the `recovery` envelope.
   admin exists. Used by the LLM guide to verify each step.
 - **Backups:** `stickeez-server backup` takes a consistent SQLite snapshot of ciphertext only, so
   backups are safe to store anywhere. Restoring an older backup changes `log_id`, which makes
-  clients re-upload any newer local state automatically.
+  clients re-upload any newer local state automatically. With Postgres, use the host's backups
+  (or `pg_dump`) and run `stickeez-server mark-restored` after restoring one, for the same reset.
 - **Upgrades:** migrations run on boot. The PWA shows "Update available — reload". Each GitHub
   release publishes the PWA hash manifest that the Mac agent uses for verification (§8.1).
 
@@ -725,7 +737,8 @@ AI assistant)"*. The release notes say when an update must happen together with 
 
 - **Domain + Caddy:** the user needs a domain and a DNS A/AAAA record pointing at the server.
 - **Tailscale:** no domain or open ports needed. Uses `tailscale serve`.
-- **Fly.io / Railway:** for people without a machine to host on.
+- **Heroku** (`docs/setup/heroku.md`), for people without a machine to host on. Fly.io or
+  Railway with a volume would work with SQLite unchanged.
 
 All paths finish with `stickeez-server doctor --json`, and then the human completes the admin
 setup URL.
@@ -946,7 +959,7 @@ content), iPad and desktop layouts, encrypted image sync, client-side search.
 | Bridge three-way merge | Scenario tests: the agent is down, then phone edits plus Stickies edits on the same note → both kept; delete vs. edit; notes created on both sides; the bulk-delete guard. |
 | `NoteMapper` ↔ PWA schema | Golden RTFD fixtures → marks JSON (Swift), and JSON ↔ ProseMirror round-trip (TS). |
 | Sync convergence | Property-based tests (`fast-check`): N clients, random edits, partitions, duplicate or reordered blobs, compaction mid-stream → all docs equal. |
-| Server | vitest against real SQLite: multi-user isolation matrix, quotas, invites, roles, passkeys (virtual authenticator), token rotation, Origin checks, rate limits. A "no plaintext ever logged" test. |
+| Server | vitest against real SQLite, and again against Postgres (CI service): multi-user isolation matrix, concurrent-request races, quotas, invites, roles, passkeys (virtual authenticator), token rotation, Origin checks, rate limits. A "no plaintext ever logged" test. |
 | PWA | Vitest for logic, Playwright (WebKit) for flows, plus a manual checklist on a real iPhone before each release. |
 | Mac agent | Unit tests. A local-only end-to-end harness that drives the real Stickies through AX. A LaunchAgent crash/quit/relaunch checklist. |
 | Build and setup scripts | CI on a macOS runner: preflight → create a throwaway signing identity in a temporary keychain → build → `codesign --verify` and a designated-requirement check → install into a temporary home → `doctor --json`. Running each script twice must be a no-op (idempotency). |
