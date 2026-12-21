@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f deploy/Dockerfile -t stickeez:ci .
+      - name: Smoke test the image
+        run: |
+          docker run -d --name smoke -p 8080:8080 -e STICKEEZ_PUBLIC_URL=http://localhost:8080 stickeez:ci
+          for i in $(seq 1 30); do curl -fsS localhost:8080/healthz && break; sleep 1; done
+          curl -fsS localhost:8080/healthz | grep '"ok":true'
+          docker logs smoke 2>&1 | grep -q 'setup#setup='
+          docker run --rm -e STICKEEZ_PUBLIC_URL=http://localhost:8080 stickeez:ci dist/cli.js user invite --json | grep -q '"code"'
+          docker rm -f smoke

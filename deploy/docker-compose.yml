@@ -1,0 +1,44 @@
+# stickeez behind Caddy (automatic HTTPS). Needs a domain whose DNS points at this machine and
+# ports 80 and 443 open. Usage:
+#   cp deploy/.env.example deploy/.env    # then set STICKEEZ_DOMAIN
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#   docker compose -f deploy/docker-compose.yml logs stickeez    # the one-time admin setup link
+name: stickeez
+
+services:
+  stickeez:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: stickeez:local
+    restart: unless-stopped
+    environment:
+      STICKEEZ_PUBLIC_URL: https://${STICKEEZ_DOMAIN:?set STICKEEZ_DOMAIN in deploy/.env}
+      STICKEEZ_TRUST_PROXY: "1" # Caddy is one hop in front
+      STICKEEZ_DEFAULT_QUOTA_MB: ${STICKEEZ_DEFAULT_QUOTA_MB:-256}
+      STICKEEZ_LOG_LEVEL: ${STICKEEZ_LOG_LEVEL:-info}
+    volumes:
+      - stickeez-data:/data
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on:
+      - stickeez
+    environment:
+      STICKEEZ_DOMAIN: ${STICKEEZ_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  stickeez-data:
+  caddy-data:
+  caddy-config:

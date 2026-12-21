@@ -1,0 +1,6 @@
+# Caddy gets and renews the TLS certificate automatically. A trusted certificate is required for
+# the PWA (service worker, passkeys, Home Screen install). WebSockets are proxied as-is.
+{$STICKEEZ_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy stickeez:8080
+}

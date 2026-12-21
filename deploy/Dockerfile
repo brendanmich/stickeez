@@ -1,0 +1,32 @@
+# stickeez server + (later) PWA. Build from the repo root:
+#   docker build -f deploy/Dockerfile -t stickeez .
+FROM node:24-trixie-slim AS build
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
+RUN npm install -g pnpm@10.34.10
+WORKDIR /src
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages/shared/package.json packages/shared/
+COPY server/package.json server/
+RUN pnpm install --frozen-lockfile
+COPY packages/shared packages/shared
+COPY server server
+RUN pnpm -r build \
+ && pnpm --filter @stickeez/server deploy --prod --legacy /out \
+ && mkdir -p /data
+
+# Distroless: no shell or package manager. Runs as the unprivileged "nonroot" user (65532).
+FROM gcr.io/distroless/nodejs24-debian13:nonroot
+WORKDIR /app
+COPY --from=build /out /app
+COPY --from=build --chown=65532:65532 /data /data
+ENV NODE_ENV=production \
+    STICKEEZ_DATA_DIR=/data \
+    STICKEEZ_HOST=0.0.0.0 \
+    STICKEEZ_PORT=8080
+VOLUME /data
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+  CMD ["/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+# The image's entrypoint is node, so CLI commands are e.g.:
+#   docker compose run --rm stickeez dist/cli.js user list
+CMD ["dist/cli.js", "serve"]

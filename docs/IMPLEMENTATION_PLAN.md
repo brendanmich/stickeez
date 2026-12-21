@@ -398,7 +398,7 @@ changed ranges in place, so they survive.
 
 ## 7. Server (`server/`)
 
-**Stack:** Node 22 LTS, TypeScript, Fastify (HTTP + static PWA), `ws`, `better-sqlite3`, `argon2`,
+**Stack:** Node 24 LTS, TypeScript, Fastify (HTTP + static PWA), `ws`, `better-sqlite3`, `@node-rs/argon2`,
 `jose` (JWT), `@simplewebauthn/server`, `zod`, `pino`, `vitest`. **No Automerge and no content
 crypto.** The server never holds a key that can decrypt notes.
 
@@ -452,13 +452,14 @@ Messages are JSON, with ciphertext sent as binary frames or base64. The cursor i
 
 | Direction | Message | Meaning |
 |---|---|---|
-| C→S | `auth {token}` | Must be the first message (within 5 s) |
-| S→C | `hello {logId, headSeq, keyEpoch}` | `logId` mismatch → client re-uploads its full state (the server lost data or was restored from backup) |
+| C→S | `auth {token}` | Must be the first message (within 5 s). Sending it again with a fresh token for the same device extends the session; otherwise the socket closes (4001) when the token expires |
+| S→C | `hello {logId, headSeq, keyEpoch, deviceId}` | `logId` mismatch → client re-uploads its full state (the server lost data or was restored from backup) |
 | C→S | `pull {after, limit}` | Page through the log (also available as `GET /v1/log`) |
 | S→C | `blobs [{seq, docId, kind, epoch, deviceId, ciphertext}]`, `caughtUp {seq}` | |
 | C→S | `push {clientId, docId, kind, epoch, coversSeq?, ciphertext}` | Upload changes or a snapshot |
-| S→C | `ack {clientId, seq}` | Live-broadcast to the user's other sockets |
-| C→S | `purge {docId}` | After a tombstone expires, delete all blobs for that doc |
+| S→C | `ack {clientId, seq}` | The blob is also sent live (`blobs {live: true}`) to the user's other sockets |
+| S→C | `error {clientId?, code, message}` | A refused push (`quota_exceeded`, `blob_too_large`, `wrong_epoch`, `rate_limited`, …). The client keeps the blob in its outbox |
+| C→S | `purge {docId}` | After a tombstone expires, delete all blobs for that doc. Answered with `purged {docId, removed}` |
 | S→C | `revoked`, `keyRotated {epoch}`, `quota {...}` | Control messages |
 
 - **Compaction:** when a doc has more than 200 change blobs or more than 512 KB, a client uploads
@@ -847,6 +848,12 @@ gestures and passkey PRF support, plus a reviewed crypto spec (`docs/security/cr
 **Exit:** tests show strict cross-user isolation (user A can't pull, push or purge user B's
 `docId`s, even with guessed IDs), quotas are enforced, refresh-token reuse revokes the family, and
 cross-origin WS upgrades are rejected.
+
+*Done (2026-12-20): `server/test/` covers each exit criterion (61 tests), and the Docker image was
+smoke-tested. Deviations: Node 24 LTS instead of 22 (22 is in maintenance); a refresh token reused
+within 5 s answers `refresh_race` instead of revoking, so two tabs refreshing at once don't sign the
+user out; refresh-token reuse revokes the device as well as the family. Pairing (§8.4) moves to
+Phase 3, and key rotation to Phase 5, as planned.*
 
 ### Phase 2: Crypto layer and Mac → server
 

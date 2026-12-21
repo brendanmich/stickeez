@@ -1,0 +1,184 @@
+// Accounts, password and passkey sign-in, refresh rotation and sign-out (§7.4, §8.2).
+import type { FastifyInstance } from 'fastify';
+import {
+  CreateAccountReq,
+  ErrorCode,
+  LoginReq,
+  PasskeyLoginReq,
+  PasskeyRegisterReq,
+  RefreshReq,
+  SetPasswordReq,
+  SetupReq,
+} from '@stickeez/shared';
+import { hashInviteCode, needsSetup } from '../admin.js';
+import { checkPasswordStrength } from '../auth/passwords.js';
+import { unauthorized } from '../auth/tokens.js';
+import { loginOptions, registrationOptions, verifyLogin, verifyRegistration } from '../auth/webauthn.js';
+import type { Ctx } from '../context.js';
+import { ApiError, parse, sha256 } from '../util.js';
+import {
+  auth,
+  clearRefreshCookie,
+  clientInfo,
+  refreshTokenFrom,
+  requireSession,
+  sendSession,
+  sessionFromToken,
+  userInfo,
+} from './plumbing.js';
+
+export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
+  const { store, tokens, hasher, config } = ctx;
+  const strict = { config: { rateLimit: { max: config.limits.authPerMinute, timeWindow: '1 minute' } } };
+  const session = requireSession(ctx);
+
+  // First admin, from the one-time setup link printed on first boot.
+  app.post('/v1/setup', strict, async (req) => {
+    const body = parse(SetupReq, req.body);
+    checkPasswordStrength(body.password, body.username);
+    const passwordHash = await hasher.hash(body.password);
+    const user = store.tx(() => {
+      if (!store.consumePasswordToken(sha256(body.token), 'setup') || !needsSetup(store)) {
+        throw new ApiError(400, ErrorCode.BadRequest, 'This setup link has expired or was already used');
+      }
+      return store.createUser({ username: body.username, passwordHash, role: 'admin' });
+    });
+    store.audit({ event: 'setup_completed', userId: user.id, ...clientInfo(req) });
+    return { user: userInfo(user) };
+  });
+
+  // Set a password from a reset link (admin reset, or a user created with the CLI).
+  app.post('/v1/auth/set-password', strict, async (req, reply) => {
+    const body = parse(SetPasswordReq, req.body);
+    const passwordHash = await hasher.hash(body.password);
+    const user = store.tx(() => {
+      const row = store.consumePasswordToken(sha256(body.token), 'reset');
+      const user = row?.user_id ? store.userById(row.user_id) : undefined;
+      if (!user) throw new ApiError(400, ErrorCode.BadRequest, 'This link has expired or was already used');
+      checkPasswordStrength(body.password, user.username);
+      store.setPasswordHash(user.id, passwordHash);
+      return user;
+    });
+    store.audit({ event: 'password_set', userId: user.id, ...clientInfo(req) });
+    return reply.code(204).send();
+  });
+
+  // Accounts are created only by the Mac agent (§7.1): browsers always send Origin, Macs don't.
+  app.post('/v1/accounts', strict, async (req, reply) => {
+    const body = parse(CreateAccountReq, req.body);
+    if (req.headers.origin !== undefined || body.device.kind !== 'mac') {
+      throw new ApiError(403, ErrorCode.MacRequired, 'Create your account from the stickeez Mac app');
+    }
+    const inviteHash = hashInviteCode(body.invite);
+    const invalidInvite = new ApiError(400, ErrorCode.InvalidInvite, 'That invite code is invalid, expired or already used');
+    if (!store.usableInvite(inviteHash)) throw invalidInvite;
+    if (store.userByUsername(body.username)) throw new ApiError(409, ErrorCode.UsernameTaken, 'That username is taken');
+    checkPasswordStrength(body.password, body.username);
+    const passwordHash = await hasher.hash(body.password);
+    const { user, device } = store.tx(() => {
+      const invite = store.usableInvite(inviteHash);
+      if (!invite) throw invalidInvite;
+      const user = store.createUser({ username: body.username, passwordHash, role: invite.role });
+      if (!store.markInviteUsed(invite.id, user.id)) throw invalidInvite;
+      return { user, device: store.createDevice(user.id, body.device) };
+    });
+    store.audit({ event: 'account_created', userId: user.id, deviceId: device.id, ...clientInfo(req) });
+    return reply.code(201).send(sendSession(ctx, reply, user, device, await tokens.issue(user.id, device.id)));
+  });
+
+  app.post('/v1/auth/login', strict, async (req, reply) => {
+    const body = parse(LoginReq, req.body);
+    if (ctx.loginFailures.blocked(body.username)) {
+      throw new ApiError(429, ErrorCode.RateLimited, 'Too many failed attempts; try again in 15 minutes');
+    }
+    const user = store.userByUsername(body.username);
+    if (!(await hasher.verify(user?.password_hash, body.password))) {
+      ctx.loginFailures.hit(body.username);
+      store.audit({ event: 'login_failed', userId: user?.id ?? null, ...clientInfo(req) });
+      throw new ApiError(401, ErrorCode.InvalidCredentials, 'Wrong username or password');
+    }
+    const u = user!;
+    if (u.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled');
+    if (u.key_epoch === null && body.device.kind !== 'mac') {
+      throw new ApiError(403, ErrorCode.AccountUninitialized, 'Finish setup on your Mac first');
+    }
+    const device = store.createDevice(u.id, body.device);
+    ctx.loginFailures.reset(body.username);
+    store.audit({ event: 'login', userId: u.id, deviceId: device.id, ...clientInfo(req) });
+    return sendSession(ctx, reply, u, device, await tokens.issue(u.id, device.id));
+  });
+
+  app.post('/v1/auth/refresh', strict, async (req, reply) => {
+    const body = parse(RefreshReq, req.body ?? {});
+    const token = refreshTokenFrom(ctx, req, body.refreshToken);
+    if (!token) throw unauthorized();
+    const outcome = await tokens.rotate(token);
+    if (outcome.ok) return sendSession(ctx, reply, outcome.user, outcome.device, outcome.session);
+    if (outcome.reason === 'race') {
+      throw new ApiError(409, ErrorCode.RefreshRace, 'Another refresh is in progress; retry with the newest token');
+    }
+    if (outcome.reason === 'reuse') {
+      ctx.hub.closeDevice(outcome.userId!, outcome.deviceId!);
+      store.audit({ event: 'refresh_reuse', userId: outcome.userId ?? null, deviceId: outcome.deviceId ?? null, ...clientInfo(req) });
+    }
+    clearRefreshCookie(ctx, reply);
+    throw unauthorized();
+  });
+
+  // Signing out revokes this device. Works with the access token or the refresh token.
+  app.post('/v1/auth/logout', async (req, reply) => {
+    const header = req.headers.authorization;
+    let device = header?.startsWith('Bearer ') ? (await sessionFromToken(ctx, header.slice(7)))?.device : undefined;
+    if (!device) {
+      const body = parse(RefreshReq, req.body ?? {});
+      const token = refreshTokenFrom(ctx, req, body.refreshToken);
+      device = token ? tokens.deviceForRefresh(token) : undefined;
+    }
+    if (device) {
+      store.revokeDevice(device.id);
+      ctx.hub.closeDevice(device.user_id, device.id);
+      store.audit({ event: 'logout', userId: device.user_id, deviceId: device.id, ...clientInfo(req) });
+    }
+    clearRefreshCookie(ctx, reply);
+    return reply.code(204).send();
+  });
+
+  // ---- passkeys ----
+
+  app.post('/v1/auth/passkey/register/options', { preHandler: session }, async (req) => {
+    return registrationOptions(config, ctx.challenges, store.forUser(auth(req).user.id));
+  });
+
+  app.post('/v1/auth/passkey/register/verify', { preHandler: session }, async (req) => {
+    const body = parse(PasskeyRegisterReq, req.body);
+    const { user, device } = auth(req);
+    const result = await verifyRegistration(config, ctx.challenges, store.forUser(user.id), device.id, body.challengeId, body.response);
+    store.audit({ event: 'passkey_added', userId: user.id, deviceId: device.id, ...clientInfo(req) });
+    return result;
+  });
+
+  app.post('/v1/auth/passkey/login/options', strict, async () => loginOptions(config, ctx.challenges));
+
+  app.post('/v1/auth/passkey/login/verify', strict, async (req, reply) => {
+    const body = parse(PasskeyLoginReq, req.body);
+    const credentialId = typeof body.response.id === 'string' ? body.response.id : '';
+    const { passkey, newCounter } = await verifyLogin(
+      config,
+      ctx.challenges,
+      store.passkeyByCredentialId(credentialId),
+      body.challengeId,
+      body.response,
+    );
+    const user = store.userById(passkey.user_id)!;
+    if (user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled');
+    if (user.key_epoch === null && body.device.kind !== 'mac') {
+      throw new ApiError(403, ErrorCode.AccountUninitialized, 'Finish setup on your Mac first');
+    }
+    const device = store.tx(() => {
+      store.updatePasskeyCounter(passkey.id, newCounter);
+      return store.createDevice(user.id, body.device);
+    });
+    store.audit({ event: 'passkey_login', userId: user.id, deviceId: device.id, ...clientInfo(req) });
+    return sendSession(ctx, reply, user, device, await tokens.issue(user.id, device.id));
+  });
+}

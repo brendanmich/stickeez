@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>stickeez setup</title>
+    <link rel="stylesheet" href="/setup.css" />
+    <script src="/setup.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1 id="title">stickeez</h1>
+      <p id="intro">Checking your link…</p>
+      <form id="form" hidden>
+        <label id="username-row">
+          Admin username
+          <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="32" pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]{2,31}" />
+        </label>
+        <label>
+          Password <span class="hint">(at least 12 characters)</span>
+          <input id="password" name="password" type="password" autocomplete="new-password" required minlength="12" />
+        </label>
+        <label>
+          Repeat password
+          <input id="confirm" name="confirm" type="password" autocomplete="new-password" required minlength="12" />
+        </label>
+        <button id="submit" type="submit">Continue</button>
+      </form>
+      <p id="message" role="status"></p>
+    </main>
+  </body>
+</html>

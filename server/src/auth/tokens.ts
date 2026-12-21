@@ -1,0 +1,125 @@
+// Device sessions (§8.2): a 15-minute EdDSA access JWT plus a rotating refresh token with family
+// reuse detection.
+import { exportJWK, generateKeyPair, importJWK, jwtVerify, SignJWT, type CryptoKey, type JWK } from 'jose';
+import { ErrorCode } from '@stickeez/shared';
+import type { Config } from '../config.js';
+import type { DeviceRow, Store, UserRow } from '../store.js';
+import { ApiError, randomId, randomSecret, sha256 } from '../util.js';
+
+const ALG = 'EdDSA';
+const AUDIENCE = 'stickeez';
+/** A second use of a refresh token within this window is a race between tabs, not theft. */
+export const REFRESH_RACE_WINDOW_MS = 5_000;
+
+export type AccessClaims = { userId: string; deviceId: string };
+export type IssuedSession = { accessToken: string; accessTokenExpiresAt: number; refreshToken: string };
+
+export type RefreshOutcome =
+  | { ok: true; session: IssuedSession; user: UserRow; device: DeviceRow }
+  | { ok: false; reason: 'invalid' | 'race' | 'reuse'; deviceId?: string; userId?: string };
+
+export class TokenService {
+  private privateKey!: CryptoKey;
+  private publicKey!: CryptoKey;
+  private kid!: string;
+
+  constructor(
+    private readonly store: Store,
+    private readonly config: Config,
+  ) {}
+
+  /** Loads the signing key, generating one on first boot. */
+  async init(): Promise<void> {
+    let row = this.store.serverKey();
+    if (!row) {
+      const { privateKey } = await generateKeyPair(ALG, { crv: 'Ed25519', extractable: true });
+      row = { id: randomId(), private_jwk: JSON.stringify(await exportJWK(privateKey)) };
+      this.store.saveServerKey(row.id, row.private_jwk);
+    }
+    const jwk = JSON.parse(row.private_jwk) as JWK;
+    const { d: _d, ...publicJwk } = jwk;
+    this.privateKey = (await importJWK(jwk, ALG)) as CryptoKey;
+    this.publicKey = (await importJWK(publicJwk, ALG)) as CryptoKey;
+    this.kid = row.id;
+  }
+
+  async signAccess(userId: string, deviceId: string, now = Date.now()): Promise<{ token: string; expiresAt: number }> {
+    const exp = Math.floor(now / 1000) + this.config.accessTokenTtlSec;
+    const token = await new SignJWT({ did: deviceId })
+      .setProtectedHeader({ alg: ALG, kid: this.kid })
+      .setSubject(userId)
+      .setIssuer(this.config.publicUrl)
+      .setAudience(AUDIENCE)
+      .setIssuedAt(Math.floor(now / 1000))
+      .setExpirationTime(exp)
+      .setJti(randomId())
+      .sign(this.privateKey);
+    return { token, expiresAt: exp * 1000 };
+  }
+
+  /** Verifies signature and expiry only; callers still check the device and user in the database. */
+  async verifyAccess(token: string): Promise<(AccessClaims & { expiresAt: number }) | null> {
+    try {
+      const { payload } = await jwtVerify(token, this.publicKey, {
+        algorithms: [ALG],
+        issuer: this.config.publicUrl,
+        audience: AUDIENCE,
+      });
+      if (typeof payload.sub !== 'string' || typeof payload.did !== 'string' || typeof payload.exp !== 'number') return null;
+      return { userId: payload.sub, deviceId: payload.did, expiresAt: payload.exp * 1000 };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Starts a new refresh-token family for a freshly signed-in device. */
+  async issue(userId: string, deviceId: string, now = Date.now()): Promise<IssuedSession> {
+    return this.issueInFamily(userId, deviceId, randomId(), now);
+  }
+
+  private async issueInFamily(userId: string, deviceId: string, familyId: string, now: number): Promise<IssuedSession> {
+    const refreshToken = randomSecret();
+    this.store.insertRefresh(
+      { deviceId, familyId, tokenHash: sha256(refreshToken), expiresAt: now + this.config.refreshTokenTtlDays * 86_400_000 },
+      now,
+    );
+    const access = await this.signAccess(userId, deviceId, now);
+    return { accessToken: access.token, accessTokenExpiresAt: access.expiresAt, refreshToken };
+  }
+
+  /**
+   * Rotates a refresh token. Presenting an already-rotated token (outside the race window) means
+   * it was copied: the whole family and its device are revoked.
+   */
+  async rotate(refreshToken: string, now = Date.now()): Promise<RefreshOutcome> {
+    const row = this.store.refreshByHash(sha256(refreshToken));
+    if (!row || row.revoked_at !== null) return { ok: false, reason: 'invalid' };
+    const device = this.store.deviceById(row.device_id);
+    if (!device) return { ok: false, reason: 'invalid' };
+    if (row.used_at !== null) {
+      if (now - row.used_at < REFRESH_RACE_WINDOW_MS) return { ok: false, reason: 'race' };
+      this.store.tx(() => {
+        this.store.revokeFamily(row.family_id, now);
+        this.store.revokeDevice(device.id, now);
+      });
+      return { ok: false, reason: 'reuse', deviceId: device.id, userId: device.user_id };
+    }
+    const user = this.store.userById(device.user_id);
+    if (row.expires_at <= now || device.state !== 'active' || !user || user.disabled_at !== null) {
+      return { ok: false, reason: 'invalid' };
+    }
+    if (!this.store.markRefreshUsed(row.id, now)) return { ok: false, reason: 'race' };
+    const session = await this.issueInFamily(user.id, device.id, row.family_id, now);
+    return { ok: true, session, user, device };
+  }
+
+  /** Finds the device a refresh token belongs to without rotating it (used by logout). */
+  deviceForRefresh(refreshToken: string): DeviceRow | undefined {
+    const row = this.store.refreshByHash(sha256(refreshToken));
+    return row && row.revoked_at === null ? this.store.deviceById(row.device_id) : undefined;
+  }
+}
+
+export function unauthorized(message = 'Sign in again'): ApiError {
+  return new ApiError(401, ErrorCode.Unauthorized, message);
+}
