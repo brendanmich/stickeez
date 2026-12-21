@@ -814,10 +814,12 @@ Each phase ends with something you can demonstrate. Phase 0 is a go/no-go gate.
 2. **AX writing:** window matching, ranged replace that keeps formatting, New/Close/Color menus,
    applying edits without stealing focus. *Done: ADR 0002.*
 3. **Forked-heads merge in `automerge-swift`:** fork at heads → `updateText` → merge, both offline
-   and with concurrent remote edits.
+   and with concurrent remote edits. *Done: ADR 0003 (with a line-aware diff instead of
+   `updateText`).*
 4. **Crypto interop:** CryptoKit and WebCrypto produce identical HKDF, AES-GCM and P-256 ECDH
    results from shared test vectors. Check whether `SecureEnclave.P256` works with a self-signed
-   identity (an optional upgrade).
+   identity (an optional upgrade). *Done: ADR 0004 (all match; the Secure Enclave works). Spec:
+   `docs/security/crypto.md`.*
 5. **iOS PWA on a real iPhone:** install, IndexedDB persistence after a week, storing a
    non-extractable `CryptoKey` in IndexedDB, passkeys and **PRF** in standalone mode, in-app camera
    QR scanning, ProseMirror with the iOS keyboard, swipe vs. select, reconnect after suspension.

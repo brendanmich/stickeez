@@ -1,0 +1,1 @@
+{ "name": "merge-js", "private": true, "type": "module", "dependencies": { "@automerge/automerge": "^3" } }

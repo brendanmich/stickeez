@@ -1,0 +1,4 @@
+.build/
+.work/
+js/node_modules/
+js/package-lock.json
