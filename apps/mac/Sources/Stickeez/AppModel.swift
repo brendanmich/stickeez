@@ -65,7 +65,10 @@ final class AppModel: ObservableObject {
     func quit() {
         Task {
             await agent?.stop()
-            exit(0) // exit code 0: launchd leaves us quit until next login (plan §4.1)
+            // The launcher sees the marker, exits 0, and launchd leaves us quit until the next
+            // login (plan §4.1). Without it, the launcher treats the exit as a crash.
+            FileManager.default.createFile(atPath: paths.quitMarker.path, contents: nil)
+            exit(0)
         }
     }
 
@@ -145,9 +148,13 @@ final class AppModel: ObservableObject {
         step = .done
         do {
             try LoginItem.register()
+            if LoginItem.status != .enabled {
+                self.error = "The login item isn't on: \(LoginItem.describe(LoginItem.status)). Stickeez will run until you log out."
+            }
         } catch {
             self.error = "Couldn't add the login item: \(error.localizedDescription). Stickeez will run until you log out."
         }
+        Launcher.ensureWatched()
         await startAgent()
     }
 }

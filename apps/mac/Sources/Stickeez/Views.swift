@@ -192,13 +192,13 @@ struct UnlockStep: View {
 
 struct PermissionsStep: View {
     @ObservedObject var model: AppModel
-    @State private var report = PermissionDoctor.Report(stickiesData: .pending, accessibility: false, fix: nil)
+    @State private var report = PermissionDoctor.Report(stickiesData: .pending, fullDiskAccess: false, accessibility: false, fix: nil)
 
     var body: some View {
         Text("Allow access to Stickies").font(.title2.bold())
         Text("stickeez reads your notes from Stickies' folder. macOS needs you to allow this once in System Settings → Privacy & Security → Full Disk Access: turn on Stickeez.")
-        Label(report.stickiesData == .ok ? "Stickies access: allowed" : "Stickies access: not yet allowed",
-              systemImage: report.stickiesData == .ok ? "checkmark.circle.fill" : "exclamationmark.triangle")
+        Label(allowed ? "Full Disk Access: on" : "Full Disk Access: not on yet",
+              systemImage: allowed ? "checkmark.circle.fill" : "exclamationmark.triangle")
         HStack {
             Button("Open System Settings") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
@@ -207,10 +207,14 @@ struct PermissionsStep: View {
             Spacer()
             Button("Finish") { Task { await model.finishSetup() } }
                 .keyboardShortcut(.defaultAction)
-                .disabled(report.stickiesData != .ok)
+                .disabled(!allowed)
         }
         .onAppear { refresh() }
     }
+
+    /// Not just "Stickies is readable": the "access data from other apps" prompt also allows that,
+    /// but only until the next rebuild.
+    var allowed: Bool { report.stickiesData == .ok && report.fullDiskAccess }
 
     func refresh() {
         Task.detached {

@@ -10,11 +10,10 @@ if let first = args.first, CLI.commands.contains(first) {
     exit(code)
 }
 
-// A second copy started by hand hands over to the one already running (usually launchd's).
+// A second copy started by hand hands over to the one already running (usually the launcher's).
 let showNotification = Notification.Name("org.stickeez.show")
-let me = ProcessInfo.processInfo.processIdentifier
-if let id = Bundle.main.bundleIdentifier,
-   NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != me }) {
+// The launcher (`Stickeez launch`) is also this bundle, so only copies with a UI count.
+if Launcher.runningApp() != nil {
     DistributedNotificationCenter.default().postNotificationName(showNotification, object: nil, deliverImmediately: true)
     exit(0)
 }
@@ -56,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in self?.showMainWindow() }
         }
         if model.isSetUp {
+            Launcher.ensureWatched()
             Task { await model.startAgent() }
         } else {
             showMainWindow()

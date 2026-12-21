@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<!-- Registered with SMAppService.agent (plan §4.1): start at login, restart after a crash,
-     stay quit after Quit (exit code 0). -->
+<!-- Registered with SMAppService.agent (plan §4.1). It runs the launcher, not the app: an app
+     started directly by launchd doesn't get its Full Disk Access (see Launcher.swift). The
+     launcher exits 0 after Quit (stays quit) and 1 after a crash (launchd runs it again). -->
 <dict>
   <key>Label</key><string>org.stickeez.agent</string>
   <key>BundleProgram</key><string>Contents/MacOS/Stickeez</string>
+  <key>ProgramArguments</key><array><string>Stickeez</string><string>launch</string></array>
   <key>AssociatedBundleIdentifiers</key><array><string>org.stickeez.agent</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>

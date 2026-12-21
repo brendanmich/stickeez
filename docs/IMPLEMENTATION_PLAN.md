@@ -174,6 +174,12 @@ Design constraints that follow from having no paid Apple developer account:
   `SMAppService.agent(plistName:)`, using `RunAtLoad = true` and `KeepAlive = { SuccessfulExit =
   false }`. launchd starts the agent at login and **restarts it if it crashes**. A deliberate
   *Quit* exits with code 0, so it stays quit until the next login or until the user opens it.
+  - launchd runs a small launcher (`Stickeez launch`), not the app: an app started directly by
+    launchd doesn't get its Full Disk Access (its reads of Stickies' folder hang). The launcher
+    opens the app through LaunchServices and waits; it exits 0 if the app left a quit marker and
+    1 otherwise, which is what launchd sees.
+  - Replacing the app breaks the registered job (exit 78, `EX_CONFIG`) until it's registered
+    again, which only takes once the new build has been opened. `update.sh` handles this.
 - **Pause instead of quit:** the menu offers *Pause syncing for 1 hour / until tomorrow* as the
   usual way to stop syncing, and *Quit* explains that changes will catch up on the next launch.
 - **Sleep and network:** reconnect on `NSWorkspace.didWakeNotification` and on `NWPathMonitor`
@@ -825,7 +831,10 @@ Each phase ends with something you can demonstrate. Phase 0 is a go/no-go gate.
    QR scanning, ProseMirror with the iOS keyboard, swipe vs. select, reconnect after suspension.
 6. **LaunchAgent behavior:** `SMAppService.agent` with `KeepAlive.SuccessfulExit = false` restarts
    after a crash but not after Quit, plus the TCC prompts on macOS 26. All of this under a
-   **self-signed** build.
+   **self-signed** build. *Done (2026-12-21, real install): works through a launcher (§4.1).
+   Full Disk Access survives rebuilds with the stable self-signed identity; the weaker "access
+   data from other apps" consent alone also makes Stickies readable, so setup checks Full Disk
+   Access directly.*
 7. **Free signing path:**
    - Can a self-signed code-signing certificate be created from a script, and which steps need the
      human?
@@ -878,9 +887,9 @@ catches up on changes made in Stickies while it was off.
 *Done (2026-12-21), with a temporary Stickies folder: `e2e/phase2.sh` runs the real server and
 agent; an edit becomes a server blob in ~180 ms; no note text in the database files; edits and new
 notes made while the agent was quit catch up; a second device (TS crypto + JS Automerge) decrypts
-the log each time. Still to do with a human: an install on a real Mac with real Stickies (signing
-identity, login item via `SMAppService`, Full Disk Access), which also settles Phase 0 spike 6
-(LaunchAgent restart behavior) and measures the keystroke-to-save delay. Notes: the device key
+the log each time. A first real install (local server, real Stickies) found and fixed a crash on
+launch in release builds, the launchd/Full Disk Access problem (§4.1) and update.sh's login-item
+re-registration; it settles Phase 0 spike 6. Still to measure: the keystroke-to-save delay. Notes: the device key
 lives in the Secure Enclave (ADR 0004); Automerge 3 JS returns scalar strings as `ImmutableString`
 objects, so the PWA must convert them (`String(x)`) before using them as keys.*
 

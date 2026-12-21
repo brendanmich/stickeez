@@ -51,11 +51,37 @@ if ! printf '%s' "$secrets" | "$new" handoff-import >/dev/null; then
 fi
 unset secrets
 
-# 5. Replace the app and start it again.
+# 5. Replace the app and start it again. launchd keeps the LaunchAgent as it was registered, for
+#    the old build: after the app is replaced, the job fails to start (exit 78, EX_CONFIG) until it's
+#    registered again, and re-registering only takes once the new build has been opened through
+#    LaunchServices. So: open it first (the launcher then adopts it), then register again.
+was_registered=0
+launchctl print "gui/$(id -u)/$BUNDLE_ID" >/dev/null 2>&1 && was_registered=1
 rm -rf "$INSTALLED_APP"
 ditto "$staging/$APP_NAME" "$INSTALLED_APP"
-launchctl kickstart "gui/$(id -u)/$BUNDLE_ID" 2>/dev/null || open "$INSTALLED_APP"
-sleep 3
+open -g "$INSTALLED_APP"
+for _ in $(seq 1 20); do "$INSTALLED_APP/Contents/MacOS/Stickeez" status >/dev/null 2>&1 && break; sleep 1; done
+job_started() { # the launcher is running (it stays up while it watches the app opened above)
+  for _ in $(seq 1 10); do
+    launchctl print "gui/$(id -u)/$BUNDLE_ID" 2>/dev/null | grep -q $'^\tpid = ' && return 0
+    sleep 0.5
+  done
+  return 1
+}
+if [ "$was_registered" = 1 ]; then
+  # Registering right after the copy can still yield EX_CONFIG (macOS takes a few seconds to accept
+  # the new bundle), so check that the job starts and register again if it doesn't.
+  for attempt in 1 2 3 4 5; do
+    [ "$attempt" = 1 ] || sleep $((attempt * 2))
+    "$INSTALLED_APP/Contents/MacOS/Stickeez" unregister-login-item >/dev/null
+    # Unregistering finishes asynchronously; until the job is gone the item still reads as enabled
+    # and register-login-item would skip it.
+    for _ in $(seq 1 20); do launchctl print "gui/$(id -u)/$BUNDLE_ID" >/dev/null 2>&1 || break; sleep 0.5; done
+    "$INSTALLED_APP/Contents/MacOS/Stickeez" register-login-item >/dev/null || finish 1 "The login item couldn't be registered again; open Stickeez and finish setup."
+    job_started && { [ "$attempt" = 1 ] || echo "The login item started on attempt $attempt." >&2; break; }
+    [ "$attempt" = 5 ] && finish 1 "The login item doesn't start after the update (launchd exit 78). Open Stickeez and finish setup."
+  done
+fi
 version=$("$INSTALLED_APP/Contents/MacOS/Stickeez" version); result version "$version"
 "$INSTALLED_APP/Contents/MacOS/Stickeez" doctor >&2 || finish 1 "Updated to $version, but doctor reports a problem (above)."
 finish 0 "Updated to $version."

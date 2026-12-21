@@ -21,6 +21,8 @@ public struct Paths: Sendable {
     public var outbox: URL { root.appendingPathComponent("outbox.json") }
     /// Written by the running agent for `stickeez status --json`. Never contains secrets.
     public var status: URL { root.appendingPathComponent("status.json") }
+    /// Written just before a deliberate Quit, so the launcher can tell Quit from a crash.
+    public var quitMarker: URL { root.appendingPathComponent("quit-requested") }
     public var docs: URL { root.appendingPathComponent("docs", isDirectory: true) }
     public var backups: URL { root.appendingPathComponent("backups", isDirectory: true) }
     public var logs: URL { root.appendingPathComponent("logs", isDirectory: true) }

@@ -7,7 +7,7 @@ import StickeezCore
 enum CLI {
     static let commands: Set<String> = [
         "version", "doctor", "status", "handoff-export", "handoff-import", "handoff-clear",
-        "quit-running", "register-login-item", "unregister-login-item", "dev", "help", "--help",
+        "launch", "quit-running", "register-login-item", "unregister-login-item", "dev", "help", "--help",
     ]
     static let quitNotification = Notification.Name("org.stickeez.quit")
 
@@ -33,6 +33,8 @@ enum CLI {
             let store = SecretStoreFactory.make(Paths())
             for name in SecretName.allCases { try? store.delete(name) }
             return 0
+        case "launch":
+            return await Launcher.run()
         case "quit-running":
             return await quitRunning()
         case "register-login-item":
@@ -111,8 +113,14 @@ enum CLI {
             checks.append(Check(name: "keychain_\(name.rawValue)", ok: ok, detail: detail))
         }
 
-        let p = PermissionDoctor.check()
-        checks.append(Check(name: "stickies_data_access", ok: p.stickiesData == .ok, detail: p.stickiesData == .ok ? "ok" : (p.fix ?? p.stickiesData.rawValue)))
+        // Permissions belong to whoever runs the check: run from a terminal, this process gets the
+        // terminal's. So use what the running app last found, and probe here only without one.
+        let status = AgentStatus.read(paths)
+        let running = status.map { kill($0.pid, 0) == 0 } ?? false
+        let from = running && status?.permissions != nil ? "the running app" : "this process (the app isn't running)"
+        let p = (running ? status?.permissions : nil) ?? PermissionDoctor.check()
+        checks.append(Check(name: "stickies_data_access", ok: p.stickiesData == .ok, detail: (p.stickiesData == .ok ? "ok" : (p.fix ?? p.stickiesData.rawValue)) + ", as seen by \(from)"))
+        checks.append(Check(name: "full_disk_access", ok: p.fullDiskAccess, detail: (p.fullDiskAccess ? "on" : "off: turn on Stickeez in System Settings → Privacy & Security → Full Disk Access") + ", as seen by \(from)"))
 
         if let config {
             var req = URLRequest(url: config.serverURL.appendingPathComponent("healthz"))
@@ -125,7 +133,6 @@ enum CLI {
         let login = LoginItem.status
         checks.append(Check(name: "login_item", ok: login == .enabled, detail: LoginItem.describe(login)))
 
-        let running = AgentStatus.read(paths).map { kill($0.pid, 0) == 0 } ?? false
         checks.append(Check(name: "agent_running", ok: running, detail: running ? "yes" : "no"))
 
         let ok = checks.allSatisfy(\.ok)
