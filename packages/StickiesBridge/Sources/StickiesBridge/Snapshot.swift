@@ -36,6 +36,11 @@ public struct StickyWindowState: Codable, Equatable, Sendable {
     /// Position in the state file (stacking order).
     public var order: Int
 
+    public init(frame: String, colorRGBA: [Double], floating: Bool, translucent: Bool, collapsed: Bool, order: Int) {
+        self.frame = frame; self.colorRGBA = colorRGBA; self.floating = floating
+        self.translucent = translucent; self.collapsed = collapsed; self.order = order
+    }
+
     public var color: StickyColor {
         colorRGBA.count >= 3 ? StickyColor.nearest(red: colorRGBA[0], green: colorRGBA[1], blue: colorRGBA[2]) : .yellow
     }
@@ -49,6 +54,10 @@ public struct StickySnapshot: Sendable {
     /// Nil when the state file doesn't list this note (yet).
     public let window: StickyWindowState?
     public let modified: Date
+
+    public init(uuid: String, text: NSAttributedString, rtfData: Data, window: StickyWindowState?, modified: Date) {
+        self.uuid = uuid; self.text = text; self.rtfData = rtfData; self.window = window; self.modified = modified
+    }
 
     /// Changes whenever the note's content or window state changes; used to skip unchanged notes.
     public var contentHash: String {

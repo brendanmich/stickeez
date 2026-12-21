@@ -8,6 +8,25 @@ importers:
 
   .: {}
 
+  e2e:
+    dependencies:
+      '@automerge/automerge':
+        specifier: ^3.6.0
+        version: 3.6.0
+      '@stickeez/crypto':
+        specifier: workspace:*
+        version: link:../packages/crypto
+    devDependencies:
+      '@types/node':
+        specifier: ^24
+        version: 24.19.5
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
+
   packages/crypto:
     devDependencies:
       '@types/node':
@@ -98,6 +117,9 @@ importers:
         version: 5.1.2(@types/node@24.19.5)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(tsx@4.23.16))
 
 packages:
+
+  '@automerge/automerge@3.6.0':
+    resolution: {integrity: sha512-YnN/bq1jmBKZEehhpyN7NOYSrphzE32nlJ+eIDB+lVtMF3VavTcmhR/1SayUdulcVIAYeFWQ7J7TADEZKi04Pg==}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -1223,6 +1245,8 @@ packages:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
+
+  '@automerge/automerge@3.6.0': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
