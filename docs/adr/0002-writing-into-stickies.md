@@ -1,6 +1,6 @@
 # ADR 0002: Writing into Stickies
 
-- **Status:** Accepted in part (Phase 0, spikes 1–2). The closed-Stickies write path is still to be tested.
+- **Status:** Accepted (Phase 0, spikes 1–2)
 - **Date:** 2026-12-20
 - **Spike code:** `spikes/stickies/`
 - **Tested on:** macOS 26.6.2 (25G83), Apple Silicon, Command Line Tools 26.6
@@ -19,7 +19,8 @@ is written while Stickies is running.
 throwaway note whose text starts with a random `STICKEEZ-SPIKE-<hex>` marker, never records the
 text of other notes, and the Stickies directory was backed up first
 (`~/stickeez-spike-backups/`). Phase 1 created the note and tested edits; phase 2 re-tested on
-the same note; `--inspect` read the dialog that appeared. The terminal stayed frontmost
+the same note; `--inspect` read the dialog that appeared. Phase 3 (`--phase3`) tested the
+closed-Stickies path on a fresh note. The terminal stayed frontmost
 throughout, as a background agent's would.
 
 ## Findings
@@ -35,13 +36,17 @@ throughout, as a background agent's would.
 | 7 | Is `.SavedStickiesState` up to date? | **Not always.** It was rewritten about 36 s after a note was created, but **not** after the note was deleted: hours later it still listed the deleted UUID. The `.rtfd` folders are the source of truth for which notes exist; the state file only supplies frame, color and window flags. |
 | 8 | Does the "access data from other apps" consent survive rebuilds? | **Not reliably.** This corrects ADR 0001, finding 8. The first `StickiesProbe` build (a new bundle ID) read the container with no prompt at all. Its first rebuild was prompted again, and so was a later rebuild, even after the user had clicked Allow. |
 
+| 9 | Are files written while Stickies is closed picked up on relaunch? | **Yes.** With Stickies quit, the probe wrote `<uuid>.rtfd/TXT.rtf` (made with `NSAttributedString.fileWrapper(from:…, .rtfd)`, holding a bold run) and appended a `.SavedStickiesState` entry (a copy of an existing entry with a new UUID and frame). After relaunch the note was shown at that frame, and AX reported `Helvetica-Bold` for the bold run. Repeated on two runs. |
+| 10 | Can Stickies be quit and relaunched without disturbing the user? | **Yes.** `NSRunningApplication.terminate()` quit an idle Stickies in **50 ms**. `NSWorkspace.openApplication` with `activates = false` relaunched it in about **1.6 s**; all windows came back and the terminal **stayed frontmost**. No real note's file changed across a quit or a relaunch (checked by hash). (Probe note: `isTerminated` and `runningApplications` only update on the main run loop, so the agent must not block it, or must check the PID with `kill(pid, 0)`.) |
+| 11 | Does a background ranged replace keep neighbouring formatting? | **Yes.** Replacing text right after the bold run, right before it and inside it, and inserting at its end, all kept the runs exactly: the inserted text took the formatting of the run it joined (`BOLDWORD` → `BOLDXYZ!`, still bold), and plain text stayed plain. Each edit was saved 2024–2068 ms later, both in the file and as seen through AX. |
+| 12 | Can a background agent delete a healthy note with its close button? | **No.** `AXPress` on a healthy note's close button returned success, but no dialog appeared and neither the window nor the file went away. Seen on two runs. |
+| 13 | Does a closed-path delete work? | **Yes.** With Stickies quit, removing the `.rtfd` folder and its state entry, then relaunching, left no window, no file and no state entry. Stickies also prunes a stale state entry on its own the next time it quits. |
+
 Not tested yet:
 
-- whether a ranged replace keeps the formatting of neighbouring text (no bold could be applied, by finding 3);
-- how long Stickies takes to save after real keystrokes;
-- deleting a note in the background (finding 6's close-button result came from a broken note, so it doesn't settle this);
-- the close or delete confirmation dialog (the user deleted the note by hand and didn't note the dialog);
-- the closed-Stickies path: files written while Stickies is quit, then a relaunch.
+- how long Stickies takes to save after real keystrokes (AX edits save after about 2 s);
+- how `terminate()` behaves while the user is typing in a note, or while a sheet is open;
+- whether Full Disk Access survives rebuilds.
 
 ## Decision
 
@@ -53,7 +58,7 @@ Not tested yet:
    the main path from the phone and needs no focus.
 3. **Creating a note while Stickies runs: AX *New Note*** (finding 1), with the default color.
 4. **Formatting, color, and deleting notes from the phone are applied while Stickies is closed**
-   (findings 3, 4 and 6). They go into a queue and are applied:
+   (findings 3, 4, 6 and 12). They go into a queue and are applied (verified by findings 9, 10 and 13):
    - straight away if Stickies isn't running; or
    - by a short **quit → write files → relaunch** cycle, run only when the user has been idle
      (for example, 5 or more minutes without input) and no note has unsaved changes. The
@@ -66,14 +71,16 @@ Not tested yet:
    be confirmed. The "access data from other apps" consent is no longer relied on (finding 8).
    `PermissionDoctor` still reads on a background thread with a timeout.
 
+Text edits to a note that has phone-side formatting changes pending go through AX like any other
+edit (finding 11 shows the existing formatting is kept); the formatting is applied at the next
+closed-Stickies cycle.
+
 ## Follow-ups (before Phase 4)
 
-- **Closed-Stickies spike:** with Stickies quit, write a new note with bold text and its state
-  entry; relaunch Stickies without activating it; check that the note, its formatting, color and
-  frame appear. Also check how `terminate()` behaves when a note has unsaved changes.
-- After a closed-path write that adds bold, check whether an AX ranged replace next to the bold
-  text keeps it.
 - Measure the save delay for real keystrokes, with the user typing.
-- Find out whether an AX press on a healthy note's close button works in the background, and
-  record the delete confirmation dialog.
+- Check how `terminate()` behaves while the user is typing or a sheet is open. The cycle only
+  runs when the user is idle, but it must fail safe: if Stickies doesn't quit within a few
+  seconds, abandon the cycle without writing anything.
+- Check that a note's color from the state entry is shown (the spike copied an existing entry's
+  colors but didn't verify them on screen).
 - Confirm that Full Disk Access survives a rebuild.

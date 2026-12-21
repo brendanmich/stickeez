@@ -265,7 +265,9 @@ immediately before every file write. One such write silently stops that note fro
   5 minutes) and no note has unsaved changes. Relaunch without activating Stickies. The menu shows
   the number of waiting changes and *Apply now*; the phone shows them as *pending on Mac*.
 - The same cycle is the whole write path for users who won't grant Accessibility.
-- *To be verified in the closed-Stickies spike (ADR 0002 follow-ups) before Phase 4.*
+- Verified in ADR 0002 (findings 9, 10 and 13): an idle Stickies quits in about 50 ms and
+  relaunches in the background in about 1.6 s, and files written meanwhile are shown with their
+  formatting. If Stickies doesn't quit within a few seconds, abandon the cycle without writing.
 - Detect deleted notes from the `.rtfd` folders; `.SavedStickiesState` lags behind (ADR 0002,
   finding 7).
 
@@ -808,8 +810,7 @@ Each phase ends with something you can demonstrate. Phase 0 is a go/no-go gate.
 1. **Stickies persistence:** save latency and atomicity, and what happens to external writes while
    Stickies runs and after it relaunches.
 2. **AX writing:** window matching, ranged replace that keeps formatting, New/Close/Color menus,
-   applying edits without stealing focus. *Mostly done: ADR 0002. Remaining: the closed-Stickies
-   write path and formatting preservation.*
+   applying edits without stealing focus. *Done: ADR 0002.*
 3. **Forked-heads merge in `automerge-swift`:** fork at heads → `updateText` → merge, both offline
    and with concurrent remote edits.
 4. **Crypto interop:** CryptoKit and WebCrypto produce identical HKDF, AES-GCM and P-256 ECDH
