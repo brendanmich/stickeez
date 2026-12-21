@@ -76,11 +76,6 @@ export class WindowLimiter {
     return entry.count <= this.max;
   }
 
-  blocked(key: string, now = Date.now()): boolean {
-    const entry = this.hits.get(key);
-    return !!entry && entry.resetAt > now && entry.count >= this.max;
-  }
-
   reset(key: string): void {
     this.hits.delete(key);
   }

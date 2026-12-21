@@ -18,31 +18,33 @@ import { ApiError, randomId } from '../util.js';
 const CHALLENGE_TTL_MS = 5 * 60_000;
 const MAX_PENDING = 10_000;
 
-type Pending = { challenge: string; purpose: 'register' | 'login'; userId: string | null; expiresAt: number };
+type Purpose = 'register' | 'login';
+type Pending = { challenge: string; purpose: Purpose; userId: string | null; expiresAt: number };
 
-/** Single-use challenges, in memory (one server process). */
+/**
+ * Single-use challenges, in memory (one server process). Sign-in challenges are unauthenticated,
+ * so they live in their own pool, and a full pool drops its oldest entry rather than refusing new
+ * ones: a flood can't lock real users out, it can only expire the flooder's own challenges.
+ */
 export class ChallengeStore {
-  private readonly pending = new Map<string, Pending>();
+  private readonly pools: Record<Purpose, Map<string, Pending>> = { register: new Map(), login: new Map() };
 
   put(p: Omit<Pending, 'expiresAt'>, now = Date.now()): string {
-    if (this.pending.size >= MAX_PENDING) this.sweep(now);
-    if (this.pending.size >= MAX_PENDING) throw new ApiError(429, ErrorCode.RateLimited, 'Too many sign-in attempts in progress');
+    const pool = this.pools[p.purpose];
+    if (pool.size >= MAX_PENDING) pool.delete(pool.keys().next().value!);
     const id = randomId();
-    this.pending.set(id, { ...p, expiresAt: now + CHALLENGE_TTL_MS });
+    pool.set(id, { ...p, expiresAt: now + CHALLENGE_TTL_MS });
     return id;
   }
 
-  take(id: string, purpose: Pending['purpose'], userId: string | null, now = Date.now()): string {
-    const p = this.pending.get(id);
-    this.pending.delete(id);
+  take(id: string, purpose: Purpose, userId: string | null, now = Date.now()): string {
+    const pool = this.pools[purpose];
+    const p = pool.get(id);
+    pool.delete(id);
     if (!p || p.expiresAt <= now || p.purpose !== purpose || p.userId !== userId) {
       throw new ApiError(400, ErrorCode.BadRequest, 'Passkey challenge expired; try again');
     }
     return p.challenge;
-  }
-
-  private sweep(now: number): void {
-    for (const [id, p] of this.pending) if (p.expiresAt <= now) this.pending.delete(id);
   }
 }
 

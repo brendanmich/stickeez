@@ -26,17 +26,16 @@ export function openDb(file: string): DB {
   return db;
 }
 
+/** Runs pending migrations in one exclusive transaction, so a CLI command and a booting server can't race. */
 function migrate(db: DB): void {
-  const current = db.pragma('user_version', { simple: true }) as number;
-  if (current > migrations.length) {
-    throw new Error(`Database schema v${current} is newer than this server (v${migrations.length}). Upgrade stickeez-server.`);
-  }
-  for (let v = current; v < migrations.length; v++) {
-    db.transaction(() => {
-      db.exec(migrations[v]!);
-      db.pragma(`user_version = ${v + 1}`);
-    })();
-  }
+  db.transaction(() => {
+    const current = db.pragma('user_version', { simple: true }) as number;
+    if (current > migrations.length) {
+      throw new Error(`Database schema v${current} is newer than this server (v${migrations.length}). Upgrade stickeez-server.`);
+    }
+    for (let v = current; v < migrations.length; v++) db.exec(migrations[v]!);
+    if (current < migrations.length) db.pragma(`user_version = ${migrations.length}`);
+  }).immediate();
 }
 
 /**
@@ -53,15 +52,23 @@ function resetLogsIfRestored(db: DB): void {
   })();
 }
 
-/** Writes a consistent snapshot to `dest` (ciphertext only) and marks it as a backup copy. */
+/**
+ * Writes a consistent snapshot to `dest` and marks it as a backup copy. The token-signing key is
+ * removed from the copy, so a leaked backup can't mint sessions; a restored server makes a new key
+ * (existing access tokens stop working, refresh tokens keep working).
+ */
 export async function backupDb(db: DB, dest: string): Promise<void> {
   if (fs.existsSync(dest)) throw new Error(`${dest} already exists`);
   fs.mkdirSync(path.dirname(path.resolve(dest)), { recursive: true });
   await db.backup(dest);
   const copy = new Database(dest);
   try {
-    copy.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(RESTORED_FLAG, String(Date.now()));
+    copy.transaction(() => {
+      copy.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(RESTORED_FLAG, String(Date.now()));
+      copy.prepare('DELETE FROM server_keys').run();
+    })();
     copy.pragma('journal_mode = DELETE');
+    copy.exec('VACUUM'); // don't leave the deleted key in free pages
   } finally {
     copy.close();
   }

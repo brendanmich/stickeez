@@ -75,6 +75,20 @@ describe('passkeys', () => {
     const phone = await loginWeb(s, 'alice');
     const phishing = new VirtualAuthenticator('https://evil.example', 'evil.example');
     expect((await registerPasskey(phone.accessToken, phishing)).statusCode).toBe(400);
+    // Right RP ID, wrong origin: each check must hold on its own.
+    const wrongOrigin = new VirtualAuthenticator('https://evil.example', 'localhost');
+    expect((await registerPasskey(phone.accessToken, wrongOrigin)).statusCode).toBe(400);
+    const wrongRp = new VirtualAuthenticator(ORIGIN, 'evil.example');
+    expect((await registerPasskey(phone.accessToken, wrongRp)).statusCode).toBe(400);
+  });
+
+  it('refuses a sign-in assertion from the wrong origin for a registered passkey', async () => {
+    await createUser(s, 'alice');
+    const phone = await loginWeb(s, 'alice');
+    const authn = new VirtualAuthenticator(ORIGIN, 'localhost');
+    await registerPasskey(phone.accessToken, authn);
+    (authn as unknown as { origin: string }).origin = 'https://evil.example';
+    expect((await passkeyLogin(authn)).statusCode).toBe(401);
   });
 
   it('stores a passkey PRF envelope only for your own passkey, and drops it with the passkey', async () => {

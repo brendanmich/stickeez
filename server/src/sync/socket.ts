@@ -23,6 +23,7 @@ export function syncRoutes(app: FastifyInstance, ctx: Ctx): void {
 
 class SyncConnection {
   private conn: Conn | undefined;
+  private closed = false;
   private authTimer: NodeJS.Timeout | undefined;
   private expiryTimer: NodeJS.Timeout | undefined;
   /** Messages are handled strictly in order. */
@@ -43,6 +44,7 @@ class SyncConnection {
       });
     });
     this.socket.on('close', () => {
+      this.closed = true;
       clearTimeout(this.authTimer);
       clearTimeout(this.expiryTimer);
       if (this.conn) this.ctx.hub.remove(this.conn);
@@ -79,6 +81,8 @@ class SyncConnection {
   /** First `auth` opens the session; later ones (same device) extend it before the token expires. */
   private async authenticate(token: string): Promise<void> {
     const session = await sessionFromToken(this.ctx, token);
+    // The socket may have closed while the token was being checked; don't register a dead one.
+    if (this.closed) return;
     if (!session || (this.conn && session.device.id !== this.conn.deviceId)) {
       this.socket.close(CloseCode.Unauthorized, 'invalid token');
       return;

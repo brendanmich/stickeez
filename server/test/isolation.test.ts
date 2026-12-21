@@ -60,6 +60,42 @@ describe('cross-user isolation', () => {
     b.close();
   });
 
+  it("a snapshot naming another user's docId compacts nothing of theirs", async () => {
+    const alice = await createUser(s, 'alice');
+    const bob = await createUser(s, 'bob');
+    const a = await Client.connect(s, alice.accessToken);
+    const b = await Client.connect(s, bob.accessToken);
+    const shared = docId();
+    for (let i = 0; i < 3; i++) await b.push({ docId: shared, ciphertext: fakeCiphertext(500) });
+    for (let i = 0; i < 3; i++) await b.next('ack');
+    await a.push({ docId: shared });
+    await a.next('ack');
+    await a.push({ docId: shared, kind: 'snapshot', coversSeq: 1 });
+    await a.next('ack');
+    expect(await b.pullAll()).toHaveLength(3);
+    expect(s.ctx.store.userById(bob.user.id)).toMatchObject({ used_blobs: 3, used_bytes: 1500 });
+    a.close();
+    b.close();
+  });
+
+  it("can't remove another user's passkey or wrap keys for it", async () => {
+    await createUser(s, 'alice');
+    const alice = await loginWeb(s, 'alice');
+    const bob = await createUser(s, 'bob');
+    const bobCred = 'Ym9icy1wYXNza2V5LWlk';
+    s.ctx.store.forUser(bob.user.id).addPasskey({ credentialId: bobCred, publicKey: new Uint8Array(65), counter: 0, backedUp: false, deviceId: bob.deviceId });
+    const h = bearer(alice.accessToken);
+    expect((await s.app.inject({ method: 'DELETE', url: `/v1/passkeys/${bobCred}`, headers: h })).statusCode).toBe(404);
+    const wrap = await s.app.inject({
+      method: 'PUT',
+      url: '/v1/keys/envelopes',
+      headers: h,
+      payload: { epoch: 1, envelopes: [{ kind: 'passkey_prf', credentialId: bobCred, envelope: fakeCiphertext(80) }] },
+    });
+    expect(wrap.statusCode).toBe(400);
+    expect(s.ctx.store.forUser(bob.user.id).passkeys()).toHaveLength(1);
+  });
+
   it("doesn't relay pushes to another user's devices", async () => {
     const alice = await createUser(s, 'alice');
     const bob = await createUser(s, 'bob');

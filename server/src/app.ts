@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import websocket from '@fastify/websocket';
@@ -8,7 +8,8 @@ import type { DB } from './db/db.js';
 import { adminRoutes } from './http/admin-routes.js';
 import { authRoutes } from './http/auth-routes.js';
 import { pageRoutes } from './http/page-routes.js';
-import { installPlumbing } from './http/plumbing.js';
+import { installPlumbing, setSecurityHeaders } from './http/plumbing.js';
+import { ErrorCode } from '@stickeez/shared';
 import { userRoutes } from './http/user-routes.js';
 import { syncRoutes } from './sync/socket.js';
 
@@ -31,14 +32,22 @@ export async function buildApp(
     trustProxy: typeof config.trustProxy === 'number' ? hops(config.trustProxy) : config.trustProxy,
     bodyLimit: BODY_LIMIT,
     routerOptions: { maxParamLength: 200 },
+    // Errors raised while routing (malformed URL, oversized path parameter) skip the route hooks,
+    // so give them the same headers and error shape here, without echoing the URL.
+    frameworkErrors: (err, _req, res) => {
+      const reply = res as unknown as FastifyReply; // the option's generic reply type is too narrow
+      setSecurityHeaders(reply, config.publicUrl.startsWith('https:'), true);
+      const status = err.statusCode ?? 400;
+      void reply.code(status).send({ error: { code: ErrorCode.BadRequest, message: status === 414 ? 'URL too long' : 'Malformed request' } });
+    },
   });
 
   // Registered before our hooks: its onRequest marks upgrade requests, and its onResponse then
   // destroys the socket of any upgrade we refuse (e.g. a cross-origin one). Otherwise a refused
   // upgrade would hold its socket open.
-  // Base64url inflates blobs by 4/3; leave headroom for the JSON around them.
-  const maxBlob = ctx.store.effectiveQuota(null).maxBlobBytes;
-  await app.register(websocket, { options: { maxPayload: Math.ceil((maxBlob * 4) / 3) + 64 * 1024 } });
+  // Sized from the server-wide blob ceiling, which no quota can exceed. Base64url inflates blobs
+  // by 4/3; leave headroom for the JSON around them.
+  await app.register(websocket, { options: { maxPayload: Math.ceil((config.maxBlobBytesCeiling * 4) / 3) + 64 * 1024 } });
   installPlumbing(app, ctx);
   await app.register(cookie);
   await app.register(rateLimit, { max: config.limits.globalPerMinute, timeWindow: '1 minute' });

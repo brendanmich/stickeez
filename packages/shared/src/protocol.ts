@@ -1,7 +1,7 @@
 // The encrypted sync protocol (IMPLEMENTATION_PLAN.md §7.3). The server treats `ciphertext` as
 // opaque; it only checks shapes, sizes, epochs and quotas.
 import { z } from 'zod';
-import { B64URL_PATTERN, ID_PATTERN } from './ids.js';
+import { ID_PATTERN, isCanonicalB64url } from './ids.js';
 
 export const SYNC_PATH = '/v1/sync';
 /** Clients must send `auth` within this many milliseconds of connecting. */
@@ -9,7 +9,7 @@ export const AUTH_DEADLINE_MS = 5_000;
 export const MAX_PULL_LIMIT = 500;
 
 export const Id = z.string().regex(ID_PATTERN);
-export const B64url = z.string().regex(B64URL_PATTERN);
+export const B64url = z.string().refine(isCanonicalB64url, 'must be canonical unpadded base64url');
 export const Seq = z.number().int().nonnegative();
 export const Epoch = z.number().int().positive();
 export const BlobKind = z.enum(['changes', 'snapshot']);
@@ -43,7 +43,7 @@ export const PushMsg = z.object({
   epoch: Epoch,
   /** Snapshots only: the server deletes this doc's older blobs with `seq <= coversSeq`. */
   coversSeq: Seq.optional(),
-  ciphertext: B64url.min(1),
+  ciphertext: B64url.min(2), // at least one byte
 });
 export const PurgeMsg = z.object({ type: z.literal('purge'), docId: Id });
 

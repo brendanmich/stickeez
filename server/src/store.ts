@@ -44,6 +44,9 @@ export type RefreshRow = {
   expires_at: number;
   used_at: number | null;
   revoked_at: number | null;
+  parent_id: string | null;
+  /** Set when a retried refresh replaced this token before the client used it. */
+  replaced_at: number | null;
 };
 
 export type InviteRow = {
@@ -88,6 +91,9 @@ export type AuditEvent = {
   ip?: string;
   userAgent?: string;
 };
+
+/** Ciphertext bytes per log page (before base64url). Keeps pages well under message and string limits. */
+export const PAGE_BYTES = 4 * 1024 * 1024;
 
 const QUOTA_COLUMNS: Record<keyof Quota, keyof QuotaRow> = {
   maxBytes: 'max_bytes',
@@ -157,7 +163,10 @@ export class Store {
   }
 
   deleteUser(userId: string): void {
-    this.stmt('DELETE FROM users WHERE id = ?').run(userId);
+    this.tx(() => {
+      this.stmt('DELETE FROM users WHERE id = ?').run(userId);
+      this.stmt('DELETE FROM quotas WHERE scope = ?').run(userId);
+    });
   }
 
   activeAdminCount(): number {
@@ -250,10 +259,24 @@ export class Store {
     });
   }
 
-  insertRefresh(input: { deviceId: string; familyId: string; tokenHash: string; expiresAt: number }, now = Date.now()): void {
+  insertRefresh(
+    input: { deviceId: string; familyId: string; tokenHash: string; expiresAt: number; parentId?: string | null },
+    now = Date.now(),
+  ): void {
     this.stmt(
-      'INSERT INTO refresh_tokens (id, device_id, family_id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
-    ).run(randomId(), input.deviceId, input.familyId, input.tokenHash, now, input.expiresAt);
+      'INSERT INTO refresh_tokens (id, device_id, family_id, token_hash, created_at, expires_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(randomId(), input.deviceId, input.familyId, input.tokenHash, now, input.expiresAt, input.parentId ?? null);
+  }
+
+  /** The live (not replaced or revoked) token issued in exchange for `parentId`, if any. */
+  refreshChild(parentId: string): RefreshRow | undefined {
+    return this.stmt(
+      'SELECT * FROM refresh_tokens WHERE parent_id = ? AND replaced_at IS NULL AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1',
+    ).get(parentId) as RefreshRow | undefined;
+  }
+
+  markRefreshReplaced(id: string, now = Date.now()): void {
+    this.stmt('UPDATE refresh_tokens SET replaced_at = ? WHERE id = ?').run(now, id);
   }
 
   refreshByHash(tokenHash: string): RefreshRow | undefined {
@@ -291,8 +314,15 @@ export class Store {
   }
 
   setQuota(scope: string, patch: QuotaPatch): void {
-    const current = this.quotaOverrides(scope);
-    const next = { ...current, ...patch };
+    const ceiling = this.config.maxBlobBytesCeiling;
+    if (patch.maxBlobBytes != null && patch.maxBlobBytes > ceiling) {
+      throw new ApiError(400, ErrorCode.BadRequest, `maxBlobBytes can't exceed the server limit of ${ceiling} bytes (STICKEEZ_MAX_BLOB_KB)`);
+    }
+    // Only fields present in the patch change; `null` clears an override, absent leaves it alone.
+    const next = this.quotaOverrides(scope);
+    for (const [key, value] of Object.entries(patch) as [keyof Quota, number | null | undefined][]) {
+      if (value !== undefined) next[key] = value;
+    }
     this.stmt(
       `INSERT INTO quotas (scope, max_bytes, max_blobs, max_blob_bytes, max_devices, push_per_minute) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(scope) DO UPDATE SET max_bytes = excluded.max_bytes, max_blobs = excluded.max_blobs,
@@ -306,6 +336,7 @@ export class Store {
     const def = this.quotaOverrides('default');
     const out = { ...this.config.defaults };
     for (const key of Object.keys(QUOTA_COLUMNS) as (keyof Quota)[]) out[key] = user[key] ?? def[key] ?? out[key];
+    out.maxBlobBytes = Math.min(out.maxBlobBytes, this.config.maxBlobBytesCeiling);
     return out;
   }
 
@@ -411,7 +442,11 @@ export class UserScope {
       }
       const usedBytes = user.used_bytes - removedBytes + size;
       const usedBlobs = user.used_blobs - removedBlobs + 1;
-      if (usedBytes > quota.maxBytes || usedBlobs > quota.maxBlobs) {
+      // Refuse only growth past a limit, so an account already over quota (e.g. after an admin
+      // lowered it) can still compact its way back down.
+      const tooBig = usedBytes > quota.maxBytes && usedBytes > user.used_bytes;
+      const tooMany = usedBlobs > quota.maxBlobs && usedBlobs > user.used_blobs;
+      if (tooBig || tooMany) {
         // Throwing rolls back the compaction above too.
         throw new ApiError(507, ErrorCode.QuotaExceeded, 'Server storage full — contact your admin');
       }
@@ -424,16 +459,33 @@ export class UserScope {
     });
   }
 
+  /**
+   * One page of the log: at most `limit` blobs and about PAGE_BYTES of ciphertext (always at least
+   * one blob, so a single large blob still gets through).
+   */
   pull(after: number, limit: number): { blobs: Blob[]; more: boolean; headSeq: number } {
     const rows = this.stmt(
       'SELECT seq, doc_id, kind, epoch, device_id, ciphertext FROM blobs WHERE user_id = ? AND seq > ? ORDER BY seq LIMIT ?',
-    ).all(this.userId, after, limit + 1) as { seq: number; doc_id: string; kind: BlobKind; epoch: number; device_id: string; ciphertext: Buffer }[];
-    const more = rows.length > limit;
-    return {
-      blobs: rows.slice(0, limit).map(toBlob),
-      more,
-      headSeq: this.user().head_seq,
-    };
+    ).iterate(this.userId, after, limit + 1) as IterableIterator<{
+      seq: number;
+      doc_id: string;
+      kind: BlobKind;
+      epoch: number;
+      device_id: string;
+      ciphertext: Buffer;
+    }>;
+    const blobs: Blob[] = [];
+    let bytes = 0;
+    let more = false;
+    for (const row of rows) {
+      if (blobs.length === limit || (blobs.length > 0 && bytes + row.ciphertext.length > PAGE_BYTES)) {
+        more = true;
+        break; // ends the iteration, so the remaining rows are never read
+      }
+      bytes += row.ciphertext.length;
+      blobs.push(toBlob(row));
+    }
+    return { blobs, more, headSeq: this.user().head_seq };
   }
 
   purge(docId: string): number {

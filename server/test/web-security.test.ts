@@ -1,7 +1,7 @@
 // Phase 1 exit: cross-origin WebSocket upgrades are rejected. Plus CSRF and header checks (§8.6).
 import net from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Client, createUser, MAC, ORIGIN, PASSWORD, startServer, type TestServer } from './helpers.js';
+import { Client, createUser, MAC, ORIGIN, PASSWORD, startServer, WEB, type TestServer } from './helpers.js';
 
 describe('web hardening', () => {
   let s: TestServer;
@@ -41,7 +41,7 @@ describe('web hardening', () => {
 
   it('rejects cross-origin and cross-site state-changing requests', async () => {
     await createUser(s, 'alice');
-    const payload = { username: 'alice', password: PASSWORD, device: MAC };
+    const payload = { username: 'alice', password: PASSWORD, device: WEB };
     const evil = await s.app.inject({ method: 'POST', url: '/v1/auth/login', payload, headers: { origin: 'https://evil.example' } });
     expect(evil.statusCode).toBe(403);
     const crossSite = await s.app.inject({ method: 'POST', url: '/v1/auth/login', payload, headers: { 'sec-fetch-site': 'cross-site' } });

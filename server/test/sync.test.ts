@@ -124,9 +124,13 @@ describe('sync socket', () => {
   it('lets a device re-authenticate in place, but not as another device', async () => {
     const mac = await createUser(s, 'alice');
     const web = await loginWeb(s, 'alice');
-    const c = await Client.connect(s, mac.accessToken);
+    // Start with a token that expires in ~1 s, then extend it before it runs out.
+    const ttl = s.ctx.config.accessTokenTtlSec * 1000;
+    const short = await s.ctx.tokens.signAccess(mac.user.id, mac.deviceId, Date.now() - ttl + 1000);
+    const c = await Client.connect(s, short.token);
     const fresh = await s.ctx.tokens.signAccess(mac.user.id, mac.deviceId);
     c.send({ type: 'auth', token: fresh.token });
+    await settle(1500); // past the original expiry
     await c.push({ docId: docId() });
     expect((await c.next('ack')).seq).toBe(1);
 

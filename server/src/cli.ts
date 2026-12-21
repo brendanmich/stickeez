@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // stickeez-server <command>. Every command but `serve` works on the database directly, so it can run
-// next to a live server (`docker compose exec stickeez stickeez-server user list`).
+// next to a live server (`docker compose run --rm stickeez dist/cli.js user list`).
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -41,7 +41,8 @@ Usage: stickeez-server <command> [options]
   doctor [--json]                    Checks config, storage, TLS, WebSocket and admin
 
 Configuration comes from the environment: STICKEEZ_PUBLIC_URL (required), STICKEEZ_DATA_DIR,
-STICKEEZ_PORT, STICKEEZ_HOST, STICKEEZ_DEFAULT_QUOTA_MB, STICKEEZ_LOG_LEVEL, STICKEEZ_TRUST_PROXY.
+STICKEEZ_PORT, STICKEEZ_HOST, STICKEEZ_DEFAULT_QUOTA_MB, STICKEEZ_MAX_BLOB_KB, STICKEEZ_LOG_LEVEL,
+STICKEEZ_TRUST_PROXY.
 `;
 
 function out(json: boolean, value: unknown, text: string): void {

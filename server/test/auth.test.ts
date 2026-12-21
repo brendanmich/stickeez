@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CloseCode } from '@stickeez/shared';
 import { createInvite, createSetupLink, hashInviteCode } from '../src/admin.js';
-import { REFRESH_RACE_WINDOW_MS } from '../src/auth/tokens.js';
+import { REFRESH_GRACE_MS } from '../src/auth/tokens.js';
 import { bearer, Client, createAdmin, createUser, json, loginWeb, MAC, ORIGIN, PASSWORD, startServer, WEB, type TestServer } from './helpers.js';
 
 describe('first admin setup', () => {
@@ -157,12 +157,27 @@ describe('refresh tokens', () => {
     expect(r2.statusCode).toBe(200);
   });
 
-  it('treats a quick second use as a race, not theft', async () => {
+  it('lets a client whose refresh response was lost retry, and kills the lost token', async () => {
     const mac = await createUser(s, 'alice');
-    expect((await refresh(mac.refreshToken!)).statusCode).toBe(200);
-    const again = await refresh(mac.refreshToken!);
-    expect(json(again).error.code).toBe('refresh_race');
+    const lost = json(await refresh(mac.refreshToken!)); // the client never received this
+    const retry = await refresh(mac.refreshToken!);
+    expect(retry.statusCode).toBe(200);
+    const fresh = json(retry);
+    expect(fresh.refreshToken).not.toBe(lost.refreshToken);
     expect(s.ctx.store.deviceById(mac.deviceId)!.state).toBe('active');
+    expect((await refresh(fresh.refreshToken)).statusCode).toBe(200);
+
+    // Whoever holds the replaced token (it never reached the real client) is treated as a thief.
+    expect((await refresh(lost.refreshToken)).statusCode).toBe(401);
+    expect(s.ctx.store.deviceById(mac.deviceId)!.state).toBe('revoked');
+  });
+
+  it('treats a retry as theft once the successor has been used', async () => {
+    const mac = await createUser(s, 'alice');
+    const next = json(await refresh(mac.refreshToken!));
+    expect((await refresh(next.refreshToken)).statusCode).toBe(200);
+    expect((await refresh(mac.refreshToken!)).statusCode).toBe(401);
+    expect(s.ctx.store.deviceById(mac.deviceId)!.state).toBe('revoked');
   });
 
   it('revokes the whole family and the device when an old token is reused', async () => {
@@ -170,8 +185,8 @@ describe('refresh tokens', () => {
     const socket = await Client.connect(s, mac.accessToken);
     const next = json(await refresh(mac.refreshToken!));
 
-    // The stolen original comes back after the race window.
-    const outcome = await s.ctx.tokens.rotate(mac.refreshToken!, Date.now() + REFRESH_RACE_WINDOW_MS + 1000);
+    // The stolen original comes back after the grace window.
+    const outcome = await s.ctx.tokens.rotate(mac.refreshToken!, Date.now() + REFRESH_GRACE_MS + 1000);
     expect(outcome).toMatchObject({ ok: false, reason: 'reuse' });
     s.ctx.hub.closeDevice(mac.user.id, mac.deviceId);
 
@@ -186,7 +201,7 @@ describe('refresh tokens', () => {
     const socket = await Client.connect(s, mac.accessToken);
     await refresh(mac.refreshToken!);
     const row = s.ctx.store.refreshByHash((await import('../src/util.js')).sha256(mac.refreshToken!))!;
-    s.ctx.store.db.prepare('UPDATE refresh_tokens SET used_at = ? WHERE id = ?').run(Date.now() - REFRESH_RACE_WINDOW_MS - 1, row.id);
+    s.ctx.store.db.prepare('UPDATE refresh_tokens SET used_at = ? WHERE id = ?').run(Date.now() - REFRESH_GRACE_MS - 1, row.id);
 
     expect((await refresh(mac.refreshToken!)).statusCode).toBe(401);
     expect(await socket.next('revoked')).toEqual({ type: 'revoked' });

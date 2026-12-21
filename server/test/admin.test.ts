@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createInvite } from '../src/admin.js';
 import { backupDb, openDb } from '../src/db/db.js';
 import { bearer, Client, createAdmin, createUser, docId, fakeCiphertext, json, MAC, PASSWORD, startServer, type TestServer } from './helpers.js';
 
@@ -115,19 +116,30 @@ describe('logging', () => {
     const s = await startServer({}, { level: 'trace', stream });
     try {
       await createAdmin(s);
-      const alice = await createUser(s, 'alice');
+      const { code: invite } = createInvite(s.ctx.store, { role: 'user', expiresInDays: 1, createdBy: null });
+      await s.app.inject({ method: 'POST', url: '/v1/accounts', payload: { invite, username: 'alice', password: PASSWORD, device: MAC } });
+      const alice = json(await s.app.inject({ method: 'POST', url: '/v1/auth/login', payload: { username: 'alice', password: PASSWORD, device: MAC } }));
+      await s.app.inject({
+        method: 'PUT',
+        url: '/v1/keys/envelopes',
+        headers: bearer(alice.accessToken),
+        payload: { epoch: 1, envelopes: [{ kind: 'recovery', envelope: fakeCiphertext(80) }] },
+      });
       const ct = fakeCiphertext(400, 'z');
       const c = await Client.connect(s, alice.accessToken);
       await c.push({ docId: docId(), ciphertext: ct });
       await c.next('ack');
+      await c.push({ docId: docId(), ciphertext: ct, epoch: 9 }); // rejected push
+      await c.next('error');
       await c.pullAll();
-      await s.app.inject({ method: 'POST', url: '/v1/auth/refresh', payload: { refreshToken: alice.refreshToken } });
+      const refreshed = json(await s.app.inject({ method: 'POST', url: '/v1/auth/refresh', payload: { refreshToken: alice.refreshToken } }));
+      await s.app.inject({ method: 'POST', url: '/v1/auth/login', payload: { username: 'alice', password: `${PASSWORD}x`, device: MAC } });
+      await s.app.inject({ method: 'POST', url: '/v1/auth/login', payload: { username: 'alice', password: PASSWORD } }); // 400
       c.close();
 
       expect(logs.length).toBeGreaterThan(1000);
-      for (const secret of [PASSWORD, alice.accessToken, alice.refreshToken!, ct.slice(0, 40)]) {
-        expect(logs).not.toContain(secret);
-      }
+      const secrets = [PASSWORD, invite, alice.accessToken, alice.refreshToken, refreshed.accessToken, refreshed.refreshToken, ct.slice(0, 40)];
+      for (const secret of secrets) expect(logs).not.toContain(secret);
     } finally {
       await s.close();
     }

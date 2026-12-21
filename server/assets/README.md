@@ -1,4 +1,4 @@
-# Server data files
+# Server assets
 
 `common-passwords.txt.gz`: the entries of 12 or more characters from
 `Passwords/Common-Credentials/xato-net-10-million-passwords-1000000.txt` in

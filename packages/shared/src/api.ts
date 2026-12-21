@@ -65,7 +65,7 @@ export const Envelope = z.object({
   kind: EnvelopeKind,
   deviceId: Id.optional(),
   credentialId: B64url.max(1024).optional(),
-  envelope: B64url.min(1).max(4096),
+  envelope: B64url.min(2).max(4096),
 });
 export type Envelope = z.infer<typeof Envelope>;
 export const PutEnvelopesReq = z.object({ epoch: Epoch, envelopes: z.array(Envelope).min(1).max(64) });

@@ -12,6 +12,8 @@ export type Config = {
   port: number;
   logLevel: string;
   trustProxy: boolean | number | string;
+  /** Hard per-blob ceiling (STICKEEZ_MAX_BLOB_KB). Quotas can lower it but never exceed it. */
+  maxBlobBytesCeiling: number;
   defaults: {
     maxBytes: number;
     maxBlobs: number;
@@ -75,6 +77,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     port: int(env, 'STICKEEZ_PORT', 8080),
     logLevel: env.STICKEEZ_LOG_LEVEL ?? 'info',
     trustProxy: trustProxy(env.STICKEEZ_TRUST_PROXY),
+    maxBlobBytesCeiling: int(env, 'STICKEEZ_MAX_BLOB_KB', 4096) * 1024,
     defaults: {
       maxBytes: int(env, 'STICKEEZ_DEFAULT_QUOTA_MB', 256) * 1024 * 1024,
       maxBlobs: 100_000,

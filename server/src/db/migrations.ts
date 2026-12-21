@@ -136,4 +136,10 @@ export const migrations: string[] = [
     created_at  INTEGER NOT NULL
   );
   `,
+  // Refresh-token lineage, so a retried refresh (lost response) can be told apart from theft.
+  `
+  ALTER TABLE refresh_tokens ADD COLUMN parent_id TEXT;
+  ALTER TABLE refresh_tokens ADD COLUMN replaced_at INTEGER;
+  CREATE INDEX refresh_parent ON refresh_tokens(parent_id);
+  `,
 ];

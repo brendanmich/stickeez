@@ -30,25 +30,31 @@ const CSP = [
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+/** Security headers for every response, including router-level errors (see `frameworkErrors`). */
+export function setSecurityHeaders(reply: FastifyReply, https: boolean, api: boolean): void {
+  reply.header('Content-Security-Policy', CSP);
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('Referrer-Policy', 'no-referrer');
+  reply.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), interest-cohort=()');
+  reply.header('X-Frame-Options', 'DENY');
+  reply.header('Cross-Origin-Opener-Policy', 'same-origin');
+  reply.header('Cross-Origin-Resource-Policy', 'same-origin');
+  if (https) reply.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
+  if (api) reply.header('Cache-Control', 'no-store');
+}
+
 export function installPlumbing(app: FastifyInstance, ctx: Ctx): void {
   const https = ctx.config.publicUrl.startsWith('https:');
 
   app.addHook('onSend', async (req, reply) => {
-    reply.header('Content-Security-Policy', CSP);
-    reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Referrer-Policy', 'no-referrer');
-    reply.header('Permissions-Policy', "camera=(self), microphone=(), geolocation=(), interest-cohort=()");
-    reply.header('X-Frame-Options', 'DENY');
-    reply.header('Cross-Origin-Opener-Policy', 'same-origin');
-    reply.header('Cross-Origin-Resource-Policy', 'same-origin');
-    if (https) reply.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
-    if (req.url.startsWith('/v1/')) reply.header('Cache-Control', 'no-store');
+    // The matched route, not the raw URL, so percent-encoded paths are classified correctly.
+    setSecurityHeaders(reply, https, (req.routeOptions.url ?? req.url).startsWith('/v1/'));
   });
 
-  // CSRF and cross-site WebSocket hijacking (§8.6). Browsers always send Origin on these requests;
-  // the Mac agent sends none and authenticates with a bearer token instead of a cookie.
+  // CSRF and cross-site WebSocket hijacking (§8.6), for every path: a prefix test on the raw URL
+  // would miss percent-encoded spellings of the same route. Browsers always send Origin on these
+  // requests; the Mac agent sends none and authenticates with a bearer token, not a cookie.
   app.addHook('onRequest', async (req) => {
-    if (!req.url.startsWith('/v1/')) return;
     const isUpgrade = req.headers.upgrade?.toLowerCase() === 'websocket';
     if (SAFE_METHODS.has(req.method) && !isUpgrade) return;
     const origin = req.headers.origin;

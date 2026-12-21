@@ -6,3 +6,5 @@
 spikes
 docs
 data
+server/data
+**/stickeez.db*

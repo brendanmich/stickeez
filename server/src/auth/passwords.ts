@@ -8,7 +8,7 @@ import { ApiError } from '../util.js';
 const ARGON2ID = 2 as Algorithm;
 
 /** 12+ character entries from SecLists' xato-net 1M list (MIT), lowercased. */
-const LIST_URL = new URL('../../data/common-passwords.txt.gz', import.meta.url);
+const LIST_URL = new URL('../../assets/common-passwords.txt.gz', import.meta.url);
 let common: Set<string> | undefined;
 
 function commonPasswords(): Set<string> {

@@ -4,5 +4,7 @@ coverage/
 *.tsbuildinfo
 .env
 /data/
+server/data/
+**/stickeez.db*
 .DS_Store
 deploy/.env

@@ -1,5 +1,5 @@
 // Accounts, password and passkey sign-in, refresh rotation and sign-out (§7.4, §8.2).
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
   CreateAccountReq,
   ErrorCode,
@@ -9,6 +9,7 @@ import {
   RefreshReq,
   SetPasswordReq,
   SetupReq,
+  type DeviceInfo,
 } from '@stickeez/shared';
 import { hashInviteCode, needsSetup } from '../admin.js';
 import { checkPasswordStrength } from '../auth/passwords.js';
@@ -59,6 +60,7 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
       store.setPasswordHash(user.id, passwordHash);
       return user;
     });
+    ctx.loginFailures.reset(user.username);
     store.audit({ event: 'password_set', userId: user.id, ...clientInfo(req) });
     return reply.code(204).send();
   });
@@ -88,12 +90,13 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   app.post('/v1/auth/login', strict, async (req, reply) => {
     const body = parse(LoginReq, req.body);
-    if (ctx.loginFailures.blocked(body.username)) {
+    refuseBrowserMac(req, body.device.kind);
+    // Count the attempt before the slow hash, so concurrent guesses can't all slip past the limit.
+    if (!ctx.loginFailures.hit(body.username)) {
       throw new ApiError(429, ErrorCode.RateLimited, 'Too many failed attempts; try again in 15 minutes');
     }
     const user = store.userByUsername(body.username);
     if (!(await hasher.verify(user?.password_hash, body.password))) {
-      ctx.loginFailures.hit(body.username);
       store.audit({ event: 'login_failed', userId: user?.id ?? null, ...clientInfo(req) });
       throw new ApiError(401, ErrorCode.InvalidCredentials, 'Wrong username or password');
     }
@@ -114,9 +117,6 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
     if (!token) throw unauthorized();
     const outcome = await tokens.rotate(token);
     if (outcome.ok) return sendSession(ctx, reply, outcome.user, outcome.device, outcome.session);
-    if (outcome.reason === 'race') {
-      throw new ApiError(409, ErrorCode.RefreshRace, 'Another refresh is in progress; retry with the newest token');
-    }
     if (outcome.reason === 'reuse') {
       ctx.hub.closeDevice(outcome.userId!, outcome.deviceId!);
       store.audit({ event: 'refresh_reuse', userId: outcome.userId ?? null, deviceId: outcome.deviceId ?? null, ...clientInfo(req) });
@@ -161,6 +161,7 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   app.post('/v1/auth/passkey/login/verify', strict, async (req, reply) => {
     const body = parse(PasskeyLoginReq, req.body);
+    refuseBrowserMac(req, body.device.kind);
     const credentialId = typeof body.response.id === 'string' ? body.response.id : '';
     const { passkey, newCounter } = await verifyLogin(
       config,
@@ -181,4 +182,14 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
     store.audit({ event: 'passkey_login', userId: user.id, deviceId: device.id, ...clientInfo(req) });
     return sendSession(ctx, reply, user, device, await tokens.issue(user.id, device.id));
   });
+}
+
+/**
+ * Browsers always send Origin; the Mac agent never does. A browser claiming to be a Mac would get
+ * its refresh token in a readable body and could initialize keys (§7.1), so refuse it.
+ */
+function refuseBrowserMac(req: FastifyRequest, kind: DeviceInfo['kind']): void {
+  if (kind === 'mac' && req.headers.origin !== undefined) {
+    throw new ApiError(403, ErrorCode.MacRequired, 'Mac devices sign in from the stickeez Mac app');
+  }
 }

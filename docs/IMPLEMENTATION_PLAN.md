@@ -662,7 +662,8 @@ replace the `recovery` envelope.
 - **Alternatives:** Tailscale (`tailscale serve` with `*.ts.net` certificates; the phone needs
   Tailscale connected to sync), Fly.io and Railway templates, or a bare Node install.
 - **Config:** `STICKEEZ_PUBLIC_URL` (required; used for the WebAuthn RP ID and Origin checks),
-  `STICKEEZ_DATA_DIR`, `STICKEEZ_DEFAULT_QUOTA_MB`, `STICKEEZ_LOG_LEVEL`, `STICKEEZ_TRUST_PROXY`.
+  `STICKEEZ_DATA_DIR`, `STICKEEZ_DEFAULT_QUOTA_MB`, `STICKEEZ_MAX_BLOB_KB` (hard per-blob ceiling, default
+  4096), `STICKEEZ_LOG_LEVEL`, `STICKEEZ_TRUST_PROXY`.
 - **First boot:** the server prints a one-time admin setup URL to its logs. An AI assistant running
   the deployment passes this URL to the human, who opens it and picks the admin password
   themselves. The URL expires after first use or after 1 hour.
@@ -849,11 +850,14 @@ gestures and passkey PRF support, plus a reviewed crypto spec (`docs/security/cr
 `docId`s, even with guessed IDs), quotas are enforced, refresh-token reuse revokes the family, and
 cross-origin WS upgrades are rejected.
 
-*Done (2026-12-20): `server/test/` covers each exit criterion (61 tests), and the Docker image was
-smoke-tested. Deviations: Node 24 LTS instead of 22 (22 is in maintenance); a refresh token reused
-within 5 s answers `refresh_race` instead of revoking, so two tabs refreshing at once don't sign the
-user out; refresh-token reuse revokes the device as well as the family. Pairing (§8.4) moves to
-Phase 3, and key rotation to Phase 5, as planned.*
+*Done (2026-12-20): `server/test/` covers each exit criterion, and the Docker image was
+smoke-tested. A 12-agent review (six areas, each finding adversarially verified) confirmed 25
+issues, all fixed with regression tests (78 server tests). Deviations: Node 24 LTS instead of 22
+(22 is in maintenance). Refresh tokens carry their lineage: presenting a spent token within 60 s,
+before its successor was used, is a retry (lost response, or two tabs) and replaces the successor;
+any other reuse, including presenting a replaced token, revokes the family **and the device**.
+A browser (any request with an `Origin` header) can never act as a Mac device. Backups omit the
+token-signing key. Pairing (§8.4) moves to Phase 3, and key rotation to Phase 5, as planned.*
 
 ### Phase 2: Crypto layer and Mac → server
 

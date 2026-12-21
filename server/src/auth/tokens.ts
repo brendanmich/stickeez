@@ -8,15 +8,19 @@ import { ApiError, randomId, randomSecret, sha256 } from '../util.js';
 
 const ALG = 'EdDSA';
 const AUDIENCE = 'stickeez';
-/** A second use of a refresh token within this window is a race between tabs, not theft. */
-export const REFRESH_RACE_WINDOW_MS = 5_000;
+/**
+ * A refresh token presented again within this window, before its successor was ever used, is a
+ * retry (the response was lost, or two tabs refreshed at once): the successor is replaced by a new
+ * one. Anything else that presents a spent token is treated as theft.
+ */
+export const REFRESH_GRACE_MS = 60_000;
 
 export type AccessClaims = { userId: string; deviceId: string };
 export type IssuedSession = { accessToken: string; accessTokenExpiresAt: number; refreshToken: string };
 
 export type RefreshOutcome =
   | { ok: true; session: IssuedSession; user: UserRow; device: DeviceRow }
-  | { ok: false; reason: 'invalid' | 'race' | 'reuse'; deviceId?: string; userId?: string };
+  | { ok: false; reason: 'invalid' | 'reuse'; deviceId?: string; userId?: string };
 
 export class TokenService {
   private privateKey!: CryptoKey;
@@ -77,10 +81,10 @@ export class TokenService {
     return this.issueInFamily(userId, deviceId, randomId(), now);
   }
 
-  private async issueInFamily(userId: string, deviceId: string, familyId: string, now: number): Promise<IssuedSession> {
+  private async issueInFamily(userId: string, deviceId: string, familyId: string, now: number, parentId?: string): Promise<IssuedSession> {
     const refreshToken = randomSecret();
     this.store.insertRefresh(
-      { deviceId, familyId, tokenHash: sha256(refreshToken), expiresAt: now + this.config.refreshTokenTtlDays * 86_400_000 },
+      { deviceId, familyId, tokenHash: sha256(refreshToken), expiresAt: now + this.config.refreshTokenTtlDays * 86_400_000, parentId },
       now,
     );
     const access = await this.signAccess(userId, deviceId, now);
@@ -88,28 +92,36 @@ export class TokenService {
   }
 
   /**
-   * Rotates a refresh token. Presenting an already-rotated token (outside the race window) means
-   * it was copied: the whole family and its device are revoked.
+   * Rotates a refresh token. Presenting a spent token is theft, which revokes the whole family and
+   * its device, except for a retry within REFRESH_GRACE_MS whose successor was never used.
    */
   async rotate(refreshToken: string, now = Date.now()): Promise<RefreshOutcome> {
     const row = this.store.refreshByHash(sha256(refreshToken));
-    if (!row || row.revoked_at !== null) return { ok: false, reason: 'invalid' };
+    if (!row) return { ok: false, reason: 'invalid' };
     const device = this.store.deviceById(row.device_id);
     if (!device) return { ok: false, reason: 'invalid' };
-    if (row.used_at !== null) {
-      if (now - row.used_at < REFRESH_RACE_WINDOW_MS) return { ok: false, reason: 'race' };
+    const theft = (): RefreshOutcome => {
       this.store.tx(() => {
         this.store.revokeFamily(row.family_id, now);
         this.store.revokeDevice(device.id, now);
       });
       return { ok: false, reason: 'reuse', deviceId: device.id, userId: device.user_id };
-    }
+    };
+    // A token replaced by a retry is only ever presented by whoever didn't do the retry.
+    if (row.replaced_at !== null) return theft();
+    if (row.revoked_at !== null) return { ok: false, reason: 'invalid' };
     const user = this.store.userById(device.user_id);
     if (row.expires_at <= now || device.state !== 'active' || !user || user.disabled_at !== null) {
       return { ok: false, reason: 'invalid' };
     }
-    if (!this.store.markRefreshUsed(row.id, now)) return { ok: false, reason: 'race' };
-    const session = await this.issueInFamily(user.id, device.id, row.family_id, now);
+    if (row.used_at !== null) {
+      const child = this.store.refreshChild(row.id);
+      if (now - row.used_at >= REFRESH_GRACE_MS || !child || child.used_at !== null) return theft();
+      this.store.markRefreshReplaced(child.id, now);
+    } else {
+      this.store.markRefreshUsed(row.id, now);
+    }
+    const session = await this.issueInFamily(user.id, device.id, row.family_id, now, row.id);
     return { ok: true, session, user, device };
   }
 

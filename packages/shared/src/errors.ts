@@ -17,7 +17,6 @@ export const ErrorCode = {
   AlreadyInitialized: 'already_initialized',
   MacRequired: 'mac_required',
   DeviceLimit: 'device_limit',
-  RefreshRace: 'refresh_race',
   QuotaExceeded: 'quota_exceeded',
   BlobTooLarge: 'blob_too_large',
   WrongEpoch: 'wrong_epoch',

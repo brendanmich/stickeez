@@ -7,7 +7,7 @@ const docId = 'AAAAAAAAAAAAAAAAAAAAAA';
 describe('ClientMsg', () => {
   it('accepts well-formed messages', () => {
     expect(ClientMsg.parse({ type: 'pull', after: 0 })).toEqual({ type: 'pull', after: 0 });
-    expect(ClientMsg.parse({ type: 'push', clientId: 'c1', docId, kind: 'snapshot', epoch: 1, coversSeq: 4, ciphertext: 'abc_-' })).toMatchObject({
+    expect(ClientMsg.parse({ type: 'push', clientId: 'c1', docId, kind: 'snapshot', epoch: 1, coversSeq: 4, ciphertext: 'abc_-w' })).toMatchObject({
       coversSeq: 4,
     });
   });
@@ -21,6 +21,10 @@ describe('ClientMsg', () => {
       { ...push, epoch: 0 },
       { ...push, ciphertext: 'not+base64url/' },
       { ...push, ciphertext: '' },
+      { ...push, ciphertext: 'a' }, // impossible length
+      { ...push, ciphertext: 'abc_-' }, // impossible length
+      { ...push, ciphertext: 'abd' }, // stray bits in the last character
+      { ...push, ciphertext: 'QR' }, // stray bits in the last character
       { type: 'pull', after: -1 },
       { type: 'pull', after: 0, limit: 501 },
       { type: 'nope' },
