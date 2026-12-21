@@ -15,8 +15,9 @@ bin="$(cd "$REPO/apps/mac" && swift build -c release --show-bin-path)/Stickeez"
 
 app="$out/$APP_NAME"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Library/LaunchAgents"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Library/LaunchAgents" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/Stickeez"
+cp "$REPO/apps/mac/Resources/AppIcon.icns" "$app/Contents/Resources/"
 version=$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || echo dev)
 build=$(date -u +%Y%m%d%H%M%S)
 sed -e "s/__VERSION__/${version#v}/" -e "s/__BUILD__/$build/" "$REPO/apps/mac/Resources/Info.plist" > "$app/Contents/Info.plist"
