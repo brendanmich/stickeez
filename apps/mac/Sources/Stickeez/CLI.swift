@@ -5,7 +5,11 @@ import StickeezCore
 /// Headless subcommands for scripts and AI assistants (plan §4.2 "CLI mode"). They are read-only
 /// and never print secrets, except `handoff-export`, which refuses to write to a terminal.
 enum CLI {
-    static let commands: Set<String> = ["version", "doctor", "status", "handoff-export", "handoff-import", "dev", "help", "--help"]
+    static let commands: Set<String> = [
+        "version", "doctor", "status", "handoff-export", "handoff-import", "handoff-clear",
+        "quit-running", "register-login-item", "unregister-login-item", "dev", "help", "--help",
+    ]
+    static let quitNotification = Notification.Name("org.stickeez.quit")
 
     static func run(_ args: [String]) async -> Int32 {
         let json = args.contains("--json")
@@ -21,6 +25,23 @@ enum CLI {
             return handoffExport()
         case "handoff-import":
             return handoffImport()
+        case "handoff-clear":
+            guard args.contains("--yes") else {
+                FileHandle.standardError.write(Data("handoff-clear deletes this build's keychain items; pass --yes (scripts/mac/update.sh does).\n".utf8))
+                return 2
+            }
+            let store = SecretStoreFactory.make(Paths())
+            for name in SecretName.allCases { try? store.delete(name) }
+            return 0
+        case "quit-running":
+            return await quitRunning()
+        case "register-login-item":
+            do { try LoginItem.register(); print(LoginItem.describe(LoginItem.status)); return LoginItem.status == .enabled ? 0 : 3 }
+            catch { print("register failed: \(error.localizedDescription)"); return 1 }
+        case "unregister-login-item":
+            try? LoginItem.unregister()
+            print(LoginItem.describe(LoginItem.status))
+            return 0
         case "dev":
             return await Dev.run(Array(args.dropFirst()))
         default:
@@ -112,6 +133,19 @@ enum CLI {
         output(Report(ok: ok, version: Agent.version, checks: checks), json: json,
                text: checks.map { "\($0.ok ? "ok  " : "FAIL")  \($0.name.padding(toLength: 26, withPad: " ", startingAt: 0)) \($0.detail)" }.joined(separator: "\n"))
         return ok ? 0 : 1
+    }
+
+    /// Asks the running agent to quit cleanly (exit 0, so launchd doesn't restart it) and waits.
+    /// A distributed notification, not an Apple Event, so no Automation permission is needed.
+    static func quitRunning() async -> Int32 {
+        guard let status = AgentStatus.read(Paths()), kill(status.pid, 0) == 0 else { return 0 }
+        DistributedNotificationCenter.default().postNotificationName(quitNotification, object: nil, deliverImmediately: true)
+        for _ in 0..<100 {
+            if kill(status.pid, 0) != 0 { return 0 }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        FileHandle.standardError.write(Data("The agent (pid \(status.pid)) didn't quit within 10 s.\n".utf8))
+        return 1
     }
 
     /// Secret handoff, old build → new build (ADR 0001). Writes only into a pipe.

@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 struct MenuContent: View {
     @ObservedObject var model: AppModel
-    @Environment(\.openWindow) private var openWindow
+    let showWindow: () -> Void
 
     var body: some View {
         Text(statusLine)
@@ -25,10 +25,7 @@ struct MenuContent: View {
                 Button("Resume") { model.pause(nil) }
             }
         }
-        Button(model.isSetUp ? "Settings…" : "Set Up stickeez…") {
-            openWindow(id: "main")
-            NSApp.activate(ignoringOtherApps: true)
-        }
+        Button(model.isSetUp ? "Settings…" : "Set Up stickeez…") { showWindow() }
         Divider()
         Button("Quit stickeez") { model.quit() }
             .help("Changes made while stickeez is quit sync the next time it starts.")

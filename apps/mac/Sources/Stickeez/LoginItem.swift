@@ -28,7 +28,8 @@ enum LoginItem {
         case .enabled: return "enabled"
         case .notRegistered: return "not registered (finish setup in the app)"
         case .requiresApproval: return "needs approval in System Settings → General → Login Items"
-        case .notFound: return "LaunchAgent plist not found in the app bundle (rebuild with scripts/mac/build.sh)"
+        // Also what macOS reports for an agent that was never registered.
+        case .notFound: return "not registered yet (finish setup in the app); if setup is done, rebuild with scripts/mac/build.sh"
         @unknown default: return "unknown"
         }
     }

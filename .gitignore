@@ -8,3 +8,4 @@ server/data/
 **/stickeez.db*
 .DS_Store
 deploy/.env
+.build/
