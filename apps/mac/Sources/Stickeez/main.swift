@@ -64,7 +64,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func showMainWindow() {
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: MainWindow(model: model)))
+            let hosting = NSHostingController(rootView: MainWindow(model: model))
+            // Any automatic sizing (the default .minSize/.maxSize, or .preferredContentSize) ties the
+            // window to the SwiftUI layout, and in release builds that loops inside one constraints
+            // pass until AppKit aborts the app ("more Update Constraints in Window passes than there
+            // are views"). The window gets a fixed size instead.
+            hosting.sizingOptions = []
+            let w = NSWindow(contentViewController: hosting)
+            w.setContentSize(MainWindow.size)
             w.title = "stickeez"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false

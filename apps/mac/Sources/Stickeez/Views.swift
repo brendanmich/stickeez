@@ -73,8 +73,20 @@ struct MainWindow: View {
             }
         }
         .padding(24)
-        .frame(width: 480)
+        .frame(width: MainWindow.size.width, alignment: .topLeading)
         .disabled(model.busy)
+        .wrappedInScrollView()
+    }
+
+    /// The window has this fixed size and never follows the SwiftUI layout (see showMainWindow);
+    /// taller steps scroll.
+    static let size = CGSize(width: 480, height: 520)
+}
+
+private extension View {
+    func wrappedInScrollView() -> some View {
+        ScrollView(.vertical) { self }
+            .frame(width: MainWindow.size.width, height: MainWindow.size.height)
     }
 }
 
