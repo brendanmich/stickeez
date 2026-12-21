@@ -36,3 +36,21 @@ jobs:
           docker logs smoke 2>&1 | grep -q 'setup#setup='
           docker run --rm -e STICKEEZ_PUBLIC_URL=http://localhost:8080 stickeez:ci dist/cli.js user invite --json | grep -q '"code"'
           docker rm -f smoke
+
+  swift:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Swift tests (crypto vectors, bridge, sync engine)
+        run: |
+          (cd packages/StickeezCrypto && swift test)
+          (cd packages/StickiesBridge && swift test)
+          (cd apps/mac && swift test)
+      - name: End to end (real server + agent, temporary Stickies folder)
+        run: bash e2e/phase2.sh
