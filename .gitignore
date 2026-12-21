@@ -9,3 +9,4 @@ server/data/
 .DS_Store
 deploy/.env
 .build/
+build/
