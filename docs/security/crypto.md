@@ -1,4 +1,4 @@
-# stickeez cryptography, v1
+# Stickeez cryptography, v1
 
 This is the byte-level specification that the Mac agent (`packages/StickeezCrypto`, CryptoKit)
 and the PWA (`packages/crypto`, WebCrypto) both implement. The cross-language vectors in

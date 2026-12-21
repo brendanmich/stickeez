@@ -36,6 +36,6 @@ export function pageRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   // Placeholder until the PWA is served from here (Phase 3).
   app.get('/', async (_req, reply) =>
-    reply.type('text/plain; charset=utf-8').send(`stickeez server ${VERSION}. The phone app is not part of this build yet.\n`),
+    reply.type('text/plain; charset=utf-8').send(`Stickeez server ${VERSION}. The phone app is not part of this build yet.\n`),
   );
 }

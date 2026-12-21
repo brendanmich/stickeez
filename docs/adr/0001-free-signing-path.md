@@ -7,7 +7,7 @@
 
 ## Context
 
-stickeez has no paid Apple Developer ID. Each user builds the Mac agent from source and signs it
+Stickeez has no paid Apple Developer ID. Each user builds the Mac agent from source and signs it
 with a self-signed certificate (see `IMPLEMENTATION_PLAN.md` §10.1). The agent depends on macOS
 permissions (TCC) and on the Keychain. We needed to know which of these survive a rebuild, and
 which setup steps need a person.

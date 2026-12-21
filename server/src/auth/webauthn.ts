@@ -55,7 +55,7 @@ export async function registrationOptions(
 ): Promise<{ challengeId: string; options: PublicKeyCredentialCreationOptionsJSON }> {
   const user = await scope.user();
   const options = await generateRegistrationOptions({
-    rpName: 'stickeez',
+    rpName: 'Stickeez',
     rpID: config.rpId,
     userName: user.username,
     userID: new TextEncoder().encode(user.id),

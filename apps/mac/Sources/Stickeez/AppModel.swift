@@ -90,7 +90,7 @@ final class AppModel: ObservableObject {
             serverURL = url.absoluteString
             step = .account
         } catch {
-            self.error = "Couldn't reach a stickeez server at \(url.absoluteString)."
+            self.error = "Couldn't reach a Stickeez server at \(url.absoluteString)."
         }
     }
 

@@ -1,8 +1,8 @@
-# stickeez — Implementation Plan
+# Stickeez — Implementation Plan
 
 Two-way, near-real-time, **end-to-end encrypted** sync between the macOS **Stickies** app and your
 iPhone, through a server you (or someone you trust) host. One server can host **multiple users**.
-On the phone, stickeez is a **Progressive Web App (PWA)** that the server serves and you add to
+On the phone, Stickeez is a **Progressive Web App (PWA)** that the server serves and you add to
 your Home Screen, so no App Store review is involved. The Mac agent is **built from source on each
 user's own Mac**, so no paid Apple account is needed. Setup is designed to be carried out by the
 user's own AI coding assistant, following a dedicated guide written for LLMs. Open source
@@ -200,7 +200,7 @@ Design constraints that follow from having no paid Apple developer account:
 | `NoteMapper` | Converts between `NSAttributedString` and Automerge text with marks (§6.2). |
 | `DocStore` | Plaintext Automerge docs plus per-note bridge state, persisted in `~/Library/Application Support/stickeez/` (file protection on, excluded from Time Machine; Stickies itself is the user-visible copy). |
 | `SyncClient` | E2EE log sync (§7.3): an outbox of pending encrypted blobs, a cursor (last server sequence number) and reconnect logic. |
-| `KeyManager` | Account key and device key-agreement key (software P-256) in the login Keychain, with access limited to the stickeez signing identity; recovery and rotation flows (§8). |
+| `KeyManager` | Account key and device key-agreement key (software P-256) in the login Keychain, with access limited to the Stickeez signing identity; recovery and rotation flows (§8). |
 | `PermissionDoctor` | Checks the actual state of permissions, not just the toggles: `AXIsProcessTrusted()`, a real read of the Stickies directory (Full Disk Access), done **on a background thread with a short timeout** because a pending consent blocks `open()` for minutes, and an AX query on Stickies. Nothing touches the Stickies container until this check passes. Detects **stale permissions** (the switch is on in System Settings but the current build isn't trusted) and walks the user through removing and re-adding the app. |
 | UI | Menu bar status ("Synced · 2 s ago", "Offline · 3 changes queued", "Paused", "Permissions need attention", errors). Onboarding (server URL → sign in or create account with invite → recovery key → permissions). *Add phone*. Devices. Pause. Logs. |
 | CLI mode | The same binary supports headless subcommands for scripts and AI assistants: `stickeez doctor --json`, `stickeez status --json`, `stickeez version`. These are read-only and never print secrets. |
@@ -391,7 +391,7 @@ Device display names live here, encrypted, rather than on the server.
 | `fontSize` (pt) | font point size | `fontSize` (relative) |
 | `font` (family) | font family | `fontFamily`, falling back to the system font |
 
-Attributes stickeez doesn't model are never written back to the Mac. The AX writer edits only
+Attributes Stickeez doesn't model are never written back to the Mac. The AX writer edits only
 changed ranges in place, so they survive.
 
 ### 6.3 Conflict semantics
@@ -527,7 +527,7 @@ PWA and the Mac agent.
 **PWA caveat and its mitigation:** the Mac agent ships a manifest of hashes for each official PWA
 release. Once a day, it fetches the server's `index.html` and the assets it references and checks
 them against the manifest, then warns if they differ: *"The web app on this server doesn't match
-stickeez v1.4.2."* That catches a tampered deployment. It can't catch targeted serving, so the docs
+Stickeez v1.4.2."* That catches a tampered deployment. It can't catch targeted serving, so the docs
 say plainly: **only use a server whose operator you trust with your notes on the phone.**
 
 ### 8.2 Authentication (who you are to the server)
@@ -554,7 +554,7 @@ reveals nothing about the encryption keys.
 
 | Key | What | Where it lives |
 |---|---|---|
-| **Account key (AK)** | 256-bit random per user, per *epoch* | Mac: login Keychain, with access limited to the stickeez signing identity<br>PWA: non-extractable WebCrypto HKDF `CryptoKey` in IndexedDB |
+| **Account key (AK)** | 256-bit random per user, per *epoch* | Mac: login Keychain, with access limited to the Stickeez signing identity<br>PWA: non-extractable WebCrypto HKDF `CryptoKey` in IndexedDB |
 | **Doc key** | `HKDF-SHA256(AK_epoch, salt = userId, info = "stickeez/v1/doc/" + docId)` | Derived on demand |
 | **Index doc ID** | `HKDF(AK, info = "stickeez/v1/index-id")`, truncated to 128 bits | Derived, so any device holding AK can find the index |
 | **Device agreement key** | P-256 ECDH key pair per device | Mac: software key in the login Keychain (Secure Enclave only if Phase 0 shows it works with a self-signed identity)<br>PWA: non-extractable WebCrypto key |
@@ -591,7 +591,7 @@ needs a crypto library.
    is **optional**. *Skip for now* is allowed after one clear warning: *"If you lose all your
    devices and this key, your notes cannot be recovered by anyone, including your server admin."*
    If the user skips, the menu bar and the PWA settings show a persistent, dismissible "No
-   recovery key saved" reminder. stickeez never stores the key, so it can't be shown again, but
+   recovery key saved" reminder. Stickeez never stores the key, so it can't be shown again, but
    any active device can generate a new one later (see "Recovery key regeneration" below).
 4. The Mac creates the index doc and starts syncing.
 
@@ -668,7 +668,7 @@ replace the `recovery` envelope.
 
 - **Image:** `ghcr.io/<org>/stickeez:<version>` (amd64 and arm64, distroless, non-root). It
   contains the server and the PWA, and all state lives in `/data`.
-- **`deploy/docker-compose.yml`:** stickeez plus **Caddy** for automatic TLS. Set
+- **`deploy/docker-compose.yml`:** Stickeez plus **Caddy** for automatic TLS. Set
   `STICKEEZ_DOMAIN` and run `docker compose up -d`. A trusted certificate is **required** for
   service workers, passkeys and Home Screen install.
 - **Alternatives:** Tailscale (`tailscale serve` with `*.ts.net` certificates; the phone needs
@@ -728,7 +728,7 @@ them and retry safely.
 | `uninstall.sh` | Stops and unregisters the agent and removes the app. Optionally removes local data and Keychain items, and optionally the signing identity. **Never touches the Stickies directory.** |
 
 **Update notifications:** once a day the agent checks the GitHub Releases API (unauthenticated,
-version only) and shows *"stickeez v1.3.0 is available — run `scripts/mac/update.sh` (or ask your
+version only) and shows *"Stickeez v1.3.0 is available — run `scripts/mac/update.sh` (or ask your
 AI assistant)"*. The release notes say when an update must happen together with a server update.
 
 ### 10.2 Server setup
@@ -755,7 +755,7 @@ same step definitions so they can't drift apart.
 
 1. **Contract and rules** at the top, stated as must/must-not:
    - Never ask the human for, read, log or repeat passwords, invite codes, recovery keys, pairing
-     codes or tokens. Those are typed only into the stickeez GUI or the browser.
+     codes or tokens. Those are typed only into the Stickeez GUI or the browser.
    - Never modify `~/Library/Containers/com.apple.Stickies`.
    - Never disable SIP or Gatekeeper, never run `tccutil` or edit the TCC database, and never use
      `sudo` except in steps marked `[sudo]`.
@@ -763,7 +763,7 @@ same step definitions so they can't drift apart.
      troubleshooting table. Stop and report instead.
    - Run only commands from this guide and the repo's scripts.
 2. **Interview:** a short list of questions for the assistant to ask the human. Where should the
-   server run (existing server, home machine + Tailscale, Fly/Railway, or an existing stickeez
+   server run (existing server, home machine + Tailscale, Fly/Railway, or an existing Stickeez
    server someone else runs)? Is there a domain? Are you the admin, or did you receive an invite?
    The answers choose a path through the guide.
 3. **Steps.** Each one has a stable ID (such as `MAC-04`) and the same fields:

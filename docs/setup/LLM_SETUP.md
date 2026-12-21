@@ -1,6 +1,6 @@
-# stickeez setup guide for AI assistants
+# Stickeez setup guide for AI assistants
 
-**Audience:** an AI coding assistant (Claude Code, Codex, Cursor, …) setting up stickeez for a
+**Audience:** an AI coding assistant (Claude Code, Codex, Cursor, …) setting up Stickeez for a
 human who is present. Follow this guide exactly, in order. **Status: first draft (Phase 2).** It
 covers the server and the Mac app. The phone app arrives in Phase 3.
 
@@ -18,7 +18,7 @@ You **must**:
 You **must not**:
 
 - Ask the human for, read, store, log or repeat any **password, invite code, recovery key,
-  pairing code or token**. They are typed only into the stickeez window or the browser. If one
+  pairing code or token**. They are typed only into the Stickeez window or the browser. If one
   appears in a command's output, don't repeat it.
   - The exceptions: the admin setup link and invite codes that `stickeez-server` prints. You
     pass those to the human once, because the human needs them to continue.
@@ -32,7 +32,7 @@ You **must not**:
 
 Ask the human, in one message:
 
-1. Do you already have a stickeez server (an address like `notes.example.com`) and an invite
+1. Do you already have a Stickeez server (an address like `notes.example.com`) and an invite
    code, or a username and password? → If yes, skip to **§3**.
 2. If not, where should the server run?
    - **(a)** a machine with a domain name pointing at it and ports 80 and 443 open;
@@ -85,7 +85,7 @@ Requirements: macOS 14 or later. No Apple Developer account is needed.
    installs it to `~/Applications/Stickeez.app` and opens it. Expect exit `3`, which means the
    human continues in the app.
 3. **HUMAN checkpoint: sign in.** Tell the human:
-   > In the stickeez window: enter the server address; choose **Create an account** (with your
+   > In the Stickeez window: enter the server address; choose **Create an account** (with your
    > invite code) or **Sign in**; then **save the recovery key** in your password manager (you can
    > skip this, but without it a lost Mac can mean lost notes); then turn on **Full Disk Access**
    > for Stickeez when asked, and click **Finish**. Tell me when you see "Synced".
@@ -106,7 +106,7 @@ Requirements: macOS 14 or later. No Apple Developer account is needed.
 | `login_item`: needs approval | macOS wants confirmation | Human: System Settings → General → Login Items → allow Stickeez. |
 | `server_reachable` fails | Network, DNS or the server is down | Check from the server machine with `doctor --json` (§2.5). |
 | `status` state `signedOut` | The session was revoked or expired | Human: open Stickeez → sign in again. |
-| `status` `pendingBulkDeletion` > 0 | Many notes vanished at once, so syncing deletions was paused | Ask the human whether they deleted them on purpose. If yes, they choose **Confirm deleting…** in the stickeez menu. |
+| `status` `pendingBulkDeletion` > 0 | Many notes vanished at once, so syncing deletions was paused | Ask the human whether they deleted them on purpose. If yes, they choose **Confirm deleting…** in the Stickeez menu. |
 | preflight `test_build` failed | Broken Swift toolchain | Follow preflight's message. **[sudo]** fixes are run by the human. |
 
 ## 5. Maintenance

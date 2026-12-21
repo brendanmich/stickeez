@@ -17,10 +17,10 @@
   if (setupToken) {
     $('title').textContent = 'Create the admin account';
     $('intro').textContent =
-      'Choose the username and password for this server’s administrator. To sync notes, you then sign in with them from the stickeez Mac app.';
+      'Choose the username and password for this server’s administrator. To sync notes, you then sign in with them from the Stickeez Mac app.';
   } else {
     $('title').textContent = 'Choose a new password';
-    $('intro').textContent = 'Pick a new password for your stickeez account. Your notes stay encrypted; this doesn’t change your recovery key.';
+    $('intro').textContent = 'Pick a new password for your Stickeez account. Your notes stay encrypted; this doesn’t change your recovery key.';
     $('username-row').remove();
   }
   $('form').hidden = false;
@@ -45,7 +45,7 @@
       if (res.ok) {
         $('form').remove();
         $('intro').textContent = setupToken
-          ? 'Done. Your admin account exists. Next, install the stickeez Mac app and sign in with it.'
+          ? 'Done. Your admin account exists. Next, install the Stickeez Mac app and sign in with it.'
           : 'Done. Sign in with your new password.';
         return;
       }

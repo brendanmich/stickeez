@@ -116,7 +116,7 @@ function userCommand(config: Config, args: string[]): Promise<void> {
         out(
           json,
           invite,
-          `Invite code (single use, expires ${new Date(invite.expiresAt).toISOString()}):\n\n  ${invite.code}\n\nThe new user enters it in the stickeez Mac app.`,
+          `Invite code (single use, expires ${new Date(invite.expiresAt).toISOString()}):\n\n  ${invite.code}\n\nThe new user enters it in the Stickeez Mac app.`,
         );
         return;
       }

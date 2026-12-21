@@ -25,15 +25,15 @@ struct MenuContent: View {
                 Button("Resume") { model.pause(nil) }
             }
         }
-        Button(model.isSetUp ? "Settings…" : "Set Up stickeez…") { showWindow() }
+        Button(model.isSetUp ? "Settings…" : "Set Up Stickeez…") { showWindow() }
         Divider()
-        Button("Quit stickeez") { model.quit() }
-            .help("Changes made while stickeez is quit sync the next time it starts.")
+        Button("Quit Stickeez") { model.quit() }
+            .help("Changes made while Stickeez is quit sync the next time it starts.")
     }
 
     var statusLine: String {
-        guard model.isSetUp else { return "stickeez · not set up" }
-        guard let s = model.status else { return "stickeez · starting…" }
+        guard model.isSetUp else { return "Stickeez · not set up" }
+        guard let s = model.status else { return "Stickeez · starting…" }
         switch s.state {
         case "live":
             let ago = s.lastPushedAt.map { relative($0) } ?? "nothing sent yet"
@@ -93,8 +93,8 @@ private extension View {
 struct ServerStep: View {
     @ObservedObject var model: AppModel
     var body: some View {
-        Text("Welcome to stickeez").font(.title2.bold())
-        Text("stickeez syncs your Stickies to your phone through a server you or your admin run. Notes are encrypted on your devices; the server can't read them.")
+        Text("Welcome to Stickeez").font(.title2.bold())
+        Text("Stickeez syncs your Stickies to your phone through a server you or your admin run. Notes are encrypted on your devices; the server can't read them.")
         TextField("Server address, e.g. notes.example.com", text: $model.serverURL)
             .textFieldStyle(.roundedBorder)
             .onSubmit { Task { await model.checkServer() } }
@@ -144,7 +144,7 @@ struct RecoveryKeyStep: View {
 
     var body: some View {
         Text("Your recovery key").font(.title2.bold())
-        Text("If you lose all your devices, this key is the only way to get your notes back. Save it in a password manager or print it. stickeez doesn't keep a copy, and your server admin can't recover it.")
+        Text("If you lose all your devices, this key is the only way to get your notes back. Save it in a password manager or print it. Stickeez doesn't keep a copy, and your server admin can't recover it.")
         Text(key)
             .font(.system(.title3, design: .monospaced))
             .textSelection(.enabled)
@@ -171,10 +171,10 @@ struct RecoveryKeyStep: View {
 
     func save() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "stickeez recovery key.txt"
+        panel.nameFieldStringValue = "Stickeez recovery key.txt"
         panel.allowedContentTypes = [.plainText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        try? "stickeez recovery key for \(model.config?.username ?? "") on \(model.config?.serverURL.absoluteString ?? "")\n\n\(key)\n"
+        try? "Stickeez recovery key for \(model.config?.username ?? "") on \(model.config?.serverURL.absoluteString ?? "")\n\n\(key)\n"
             .write(to: url, atomically: true, encoding: .utf8)
     }
 }
@@ -196,7 +196,7 @@ struct PermissionsStep: View {
 
     var body: some View {
         Text("Allow access to Stickies").font(.title2.bold())
-        Text("stickeez reads your notes from Stickies' folder. macOS needs you to allow this once in System Settings → Privacy & Security → Full Disk Access: turn on Stickeez.")
+        Text("Stickeez reads your notes from Stickies' folder. macOS needs you to allow this once in System Settings → Privacy & Security → Full Disk Access: turn on Stickeez.")
         Label(allowed ? "Full Disk Access: on" : "Full Disk Access: not on yet",
               systemImage: allowed ? "checkmark.circle.fill" : "exclamationmark.triangle")
         HStack {
@@ -227,7 +227,7 @@ struct PermissionsStep: View {
 struct SettingsPane: View {
     @ObservedObject var model: AppModel
     var body: some View {
-        Text("stickeez").font(.title2.bold())
+        Text("Stickeez").font(.title2.bold())
         if let c = model.config {
             LabeledContent("Account", value: c.username)
             LabeledContent("Server", value: c.serverURL.absoluteString)

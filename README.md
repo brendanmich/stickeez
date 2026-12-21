@@ -1,4 +1,4 @@
-# stickeez
+# Stickeez
 
 Sync macOS Stickies to your iPhone, end-to-end encrypted, through a server you host yourself.
 

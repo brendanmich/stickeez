@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hosting.sizingOptions = []
             let w = NSWindow(contentViewController: hosting)
             w.setContentSize(MainWindow.size)
-            w.title = "stickeez"
+            w.title = "Stickeez"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
             w.center()

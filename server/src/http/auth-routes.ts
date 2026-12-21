@@ -68,7 +68,7 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.post('/v1/accounts', strict, async (req, reply) => {
     const body = parse(CreateAccountReq, req.body);
     if (req.headers.origin !== undefined || body.device.kind !== 'mac') {
-      throw new ApiError(403, ErrorCode.MacRequired, 'Create your account from the stickeez Mac app');
+      throw new ApiError(403, ErrorCode.MacRequired, 'Create your account from the Stickeez Mac app');
     }
     const inviteHash = hashInviteCode(body.invite);
     const invalidInvite = new ApiError(400, ErrorCode.InvalidInvite, 'That invite code is invalid, expired or already used');
@@ -207,6 +207,6 @@ async function linkError(ctx: Ctx, token: string, purpose: 'setup' | 'reset'): P
  */
 function refuseBrowserMac(req: FastifyRequest, kind: DeviceInfo['kind']): void {
   if (kind === 'mac' && req.headers.origin !== undefined) {
-    throw new ApiError(403, ErrorCode.MacRequired, 'Mac devices sign in from the stickeez Mac app');
+    throw new ApiError(403, ErrorCode.MacRequired, 'Mac devices sign in from the Stickeez Mac app');
   }
 }

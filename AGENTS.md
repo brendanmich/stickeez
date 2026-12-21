@@ -1,6 +1,6 @@
 # Notes for AI assistants
 
-- **Installing or updating stickeez for someone:** follow [`docs/setup/LLM_SETUP.md`](docs/setup/LLM_SETUP.md)
+- **Installing or updating Stickeez for someone:** follow [`docs/setup/LLM_SETUP.md`](docs/setup/LLM_SETUP.md)
   exactly. Never ask for, read or repeat passwords, invite codes, recovery keys or tokens, and never
   touch `~/Library/Containers/com.apple.Stickies`.
 - **Working on the code:** the design is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md);
