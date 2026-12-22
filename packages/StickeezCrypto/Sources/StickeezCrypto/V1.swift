@@ -203,4 +203,69 @@ public enum V1 {
         let aad = envelopeAad(userId: userId, kind: .passkeyPrf, owner: credentialId, epoch: epoch)
         return try open(prfKek(prfOutput, userId: userId), nonce: e[1..<13], aad: aad, e[13...])
     }
+
+    // MARK: §5 pairing (the Mac's side)
+
+    public static let pairingQrPrefix = "stickeez-pair:1:"
+
+    public static func formatPairingQr(pairingId: String, secret: Data) -> String {
+        precondition(secret.count == 32)
+        return pairingQrPrefix + pairingId + ":" + Base64URL.encode(secret)
+    }
+
+    /// A fresh pairing secret: 32 bytes for the QR code, 60 bits (8 bytes, top 4 bits zero) for the typed code.
+    public static func randomPairingSecret(qr: Bool) -> Data {
+        var s = randomBytes(qr ? 32 : 8)
+        if !qr { s[s.startIndex] &= 0x0f }
+        return s
+    }
+
+    /// 16 Crockford base32 characters in groups of 4: the 20-bit lookup ID, then the 60-bit secret.
+    public static func formatPairingCode(lookup: UInt32, secret: Data) -> String {
+        precondition(lookup < 1 << 20 && secret.count == 8 && secret[secret.startIndex] >> 4 == 0)
+        let s = secret.reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+        // 80 bits: lookup (20) ‖ secret (60), as 10 bytes.
+        let high = UInt64(lookup) << 44 | s >> 16   // top 64 bits
+        let low = UInt16(s & 0xffff)                 // last 16 bits
+        var bytes = Data()
+        for i in (0..<8).reversed() { bytes.append(UInt8((high >> (UInt64(i) * 8)) & 0xff)) }
+        bytes.append(UInt8(low >> 8)); bytes.append(UInt8(low & 0xff))
+        let chars = Array(Base32.encode(bytes))
+        return stride(from: 0, to: 16, by: 4).map { String(chars[$0..<$0 + 4]) }.joined(separator: "-")
+    }
+
+    static func pairingMacKey(_ secret: Data) -> SymmetricKey {
+        SymmetricKey(data: hkdf(secret, salt: Data(), info: Data("stickeez/v1/pairing-mac".utf8), count: 32))
+    }
+
+    public static func pairingJoinTag(secret: Data, pairingId: String, phonePub: Data) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: concat(Data("stickeez/v1/pairing-join".utf8), .lp(pairingId), phonePub), using: pairingMacKey(secret)))
+    }
+
+    /// Constant-time check that the phone that joined knows the secret.
+    public static func verifyPairingJoin(secret: Data, pairingId: String, phonePub: Data, tag: Data) -> Bool {
+        HMAC<SHA256>.isValidAuthenticationCode(tag, authenticating: concat(Data("stickeez/v1/pairing-join".utf8), .lp(pairingId), phonePub), using: pairingMacKey(secret))
+    }
+
+    public struct PairingApproval: Sendable, Equatable {
+        public let ephPub: Data
+        public let envelope: Data
+        public let tag: Data
+    }
+
+    /// Wraps the account key for the phone whose join tag was verified.
+    public static func approvePairing(
+        secret: Data, pairingId: String, phonePub: Data, userId: String, epoch: UInt32, ak: Data,
+        ephemeral: P256.KeyAgreement.PrivateKey? = nil, nonce: Data? = nil
+    ) throws -> PairingApproval {
+        let eph = ephemeral ?? P256.KeyAgreement.PrivateKey()
+        let z = try eph.sharedSecret(with: P256.KeyAgreement.PublicKey(x963Representation: phonePub))
+        let kek = hkdf(z, salt: secret, info: concat(Data("stickeez/v1/pairing-kek".utf8), eph.publicKeyX963, phonePub), count: 32)
+        let n = nonce ?? randomBytes(12)
+        let payload = concat(.u32(epoch), .lp(userId), ak)
+        let envelope = concat(Data([version]), n, try seal(kek, nonce: n, aad: concat(Data("stickeez/v1/pairing".utf8), .lp(pairingId)), payload))
+        let tag = Data(HMAC<SHA256>.authenticationCode(
+            for: concat(Data("stickeez/v1/pairing-approve".utf8), .lp(pairingId), eph.publicKeyX963, envelope), using: pairingMacKey(secret)))
+        return PairingApproval(ephPub: eph.publicKeyX963, envelope: envelope, tag: tag)
+    }
 }

@@ -1,6 +1,6 @@
 // docs/security/crypto.md, v1, on WebCrypto. Section numbers refer to that spec.
 // Optional `nonce` / `ephemeral` parameters exist only so test vectors can be reproduced.
-import { b64u, base32, concat, fromBase32, lp, readU32, u32, utf8 } from './bytes.js';
+import { b64u, base32, concat, equal, fromB64u, fromBase32, lp, readU32, u32, utf8 } from './bytes.js';
 
 const subtle = globalThis.crypto.subtle;
 const VERSION = 0x01;
@@ -21,8 +21,19 @@ export function randomBytes(n: number): Uint8Array {
 // TS lib types distinguish SharedArrayBuffer, so narrow here once.
 const buf = (b: Uint8Array) => b as Uint8Array<ArrayBuffer>;
 
-export async function hkdf(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array, length: number): Promise<Uint8Array> {
-  const key = await subtle.importKey('raw', buf(ikm), 'HKDF', false, ['deriveBits']);
+/**
+ * The account key as raw bytes (Mac, tests), or as a non-extractable WebCrypto HKDF key (the PWA
+ * keeps it that way in IndexedDB, plan §8.3). Everything derived from it takes either.
+ */
+export type AccountKey = Uint8Array | CryptoKey;
+
+/** Imports raw account-key bytes as a non-extractable HKDF key. */
+export async function importAccountKey(ak: Uint8Array): Promise<CryptoKey> {
+  return subtle.importKey('raw', buf(ak), 'HKDF', false, ['deriveBits']);
+}
+
+export async function hkdf(ikm: AccountKey, salt: Uint8Array, info: Uint8Array, length: number): Promise<Uint8Array> {
+  const key = ikm instanceof Uint8Array ? await subtle.importKey('raw', buf(ikm), 'HKDF', false, ['deriveBits']) : ikm;
   return new Uint8Array(await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: buf(salt), info: buf(info) }, key, length * 8));
 }
 
@@ -79,11 +90,11 @@ export async function ecdh(privateKey: CryptoKey, peer: Uint8Array): Promise<Uin
 
 // ---- §2 keys ----
 
-export async function docKey(ak: Uint8Array, userId: string, docId: string): Promise<Uint8Array> {
+export async function docKey(ak: AccountKey, userId: string, docId: string): Promise<Uint8Array> {
   return hkdf(ak, utf8(userId), utf8(`stickeez/v1/doc-key/${docId}`), 32);
 }
 
-export async function indexDocId(ak: Uint8Array, userId: string): Promise<string> {
+export async function indexDocId(ak: AccountKey, userId: string): Promise<string> {
   return b64u(await hkdf(ak, utf8(userId), utf8('stickeez/v1/index-id'), 16));
 }
 
@@ -126,7 +137,7 @@ export function blobAad(userId: string, docId: string, epoch: number, kind: Blob
   return concat(utf8('stickeez/v1/blob'), lp(userId), lp(docId), u32(epoch), lp(kind));
 }
 
-export type BlobContext = { ak: Uint8Array; userId: string; docId: string; epoch: number; kind: BlobKind };
+export type BlobContext = { ak: AccountKey; userId: string; docId: string; epoch: number; kind: BlobKind };
 
 export async function encryptBlob(ctx: BlobContext, plaintext: Uint8Array, nonce = randomBytes(12)): Promise<Uint8Array> {
   const key = await docKey(ctx.ak, ctx.userId, ctx.docId);
@@ -210,3 +221,109 @@ export async function unwrapForPasskey(ctx: EnvCtx & { credentialId: string }, p
   return open(await prfKek(prfOutput, ctx.userId), envelope.subarray(1, 13), envelopeAad(ctx.userId, 'passkey_prf', ctx.credentialId, ctx.epoch), envelope.subarray(13));
 }
 
+// ---- §5 pairing ----
+
+/** The QR form of a pairing: the server's pairingId and a 32-byte secret. */
+export const PAIRING_QR_PREFIX = 'stickeez-pair:1:';
+
+export function formatPairingQr(pairingId: string, secret: Uint8Array): string {
+  if (secret.length !== 32) throw new Error('QR pairing secret must be 32 bytes');
+  return `${PAIRING_QR_PREFIX}${pairingId}:${b64u(secret)}`;
+}
+
+export function parsePairingQr(text: string): { pairingId: string; secret: Uint8Array } {
+  if (!text.startsWith(PAIRING_QR_PREFIX)) throw new Error('not a Stickeez pairing code');
+  const [pairingId, secret] = text.slice(PAIRING_QR_PREFIX.length).split(':');
+  const s = fromB64u(secret ?? '');
+  if (!pairingId || s.length !== 32) throw new Error('not a Stickeez pairing code');
+  return { pairingId, secret: s };
+}
+
+/**
+ * The typed code: 16 Crockford base32 characters (80 bits). The first 20 bits are the lookup ID
+ * sent to the server; the other 60 are the secret, as 8 bytes with the top 4 bits zero.
+ */
+export function formatPairingCode(lookup: number, secret: Uint8Array): string {
+  if (!Number.isInteger(lookup) || lookup < 0 || lookup >= 1 << 20) throw new Error('lookup must be 20 bits');
+  if (secret.length !== 8 || secret[0]! >> 4 !== 0) throw new Error('code secret must be 60 bits');
+  let v = BigInt(lookup);
+  for (const b of secret) v = (v << 8n) | BigInt(b);
+  // lookup (20 bits) then secret (64 bits, top 4 zero) = 84 bits; drop the 4 zero bits.
+  const bits = ((v >> 64n) << 60n) | (v & ((1n << 60n) - 1n));
+  const bytes = new Uint8Array(10);
+  for (let i = 9, x = bits; i >= 0; i--, x >>= 8n) bytes[i] = Number(x & 0xffn);
+  return base32(bytes).match(/.{4}/g)!.join('-');
+}
+
+export function parsePairingCode(text: string): { lookup: number; secret: Uint8Array } {
+  const bytes = fromBase32(text, 10);
+  let v = 0n;
+  for (const b of bytes) v = (v << 8n) | BigInt(b);
+  const secret = new Uint8Array(8);
+  for (let i = 7, x = v & ((1n << 60n) - 1n); i >= 0; i--, x >>= 8n) secret[i] = Number(x & 0xffn);
+  return { lookup: Number(v >> 60n), secret };
+}
+
+/** A fresh typed code: a random 20-bit lookup (the server may ask for another) and secret. */
+export function randomPairingSecret(kind: 'qr' | 'code'): Uint8Array {
+  if (kind === 'qr') return randomBytes(32);
+  const s = randomBytes(8);
+  s[0]! &= 0x0f;
+  return s;
+}
+
+async function pairingMacKey(secret: Uint8Array) {
+  return hkdf(secret, new Uint8Array(0), utf8('stickeez/v1/pairing-mac'), 32);
+}
+
+/** Phone → server → Mac: proves the phone knows the secret and binds its public key. */
+export async function pairingJoinTag(secret: Uint8Array, pairingId: string, phonePub: Uint8Array): Promise<Uint8Array> {
+  return hmac(await pairingMacKey(secret), concat(utf8('stickeez/v1/pairing-join'), lp(pairingId), phonePub));
+}
+
+export async function verifyPairingJoin(secret: Uint8Array, pairingId: string, phonePub: Uint8Array, tag: Uint8Array): Promise<boolean> {
+  return equal(await pairingJoinTag(secret, pairingId, phonePub), tag);
+}
+
+const pairingAad = (pairingId: string) => concat(utf8('stickeez/v1/pairing'), lp(pairingId));
+
+async function pairingKek(z: Uint8Array, secret: Uint8Array, eph: Uint8Array, phonePub: Uint8Array) {
+  return hkdf(z, secret, concat(utf8('stickeez/v1/pairing-kek'), eph, phonePub), 32);
+}
+
+export type PairingApproval = { ephPub: Uint8Array; envelope: Uint8Array; tag: Uint8Array };
+
+/** Mac side, after verifying the join tag: wraps the account key for the phone. */
+export async function approvePairing(
+  ctx: { secret: Uint8Array; pairingId: string; phonePub: Uint8Array; userId: string; epoch: number },
+  ak: Uint8Array,
+  ephemeral?: KeyPair,
+  nonce = randomBytes(12),
+): Promise<PairingApproval> {
+  const eph = ephemeral ?? (await generateKeyPair());
+  const kek = await pairingKek(await ecdh(eph.privateKey, ctx.phonePub), ctx.secret, eph.publicKey, ctx.phonePub);
+  const payload = concat(u32(ctx.epoch), lp(ctx.userId), ak);
+  const envelope = concat(Uint8Array.of(VERSION), nonce, await seal(kek, nonce, pairingAad(ctx.pairingId), payload));
+  const tag = await hmac(await pairingMacKey(ctx.secret), concat(utf8('stickeez/v1/pairing-approve'), lp(ctx.pairingId), eph.publicKey, envelope));
+  return { ephPub: eph.publicKey, envelope, tag };
+}
+
+/** Phone side: checks the Mac's tag before trusting its key, then opens the account key. */
+export async function openPairing(
+  ctx: { secret: Uint8Array; pairingId: string; phone: KeyPair },
+  approval: PairingApproval,
+): Promise<{ epoch: number; userId: string; ak: Uint8Array }> {
+  const expected = await hmac(
+    await pairingMacKey(ctx.secret),
+    concat(utf8('stickeez/v1/pairing-approve'), lp(ctx.pairingId), approval.ephPub, approval.envelope),
+  );
+  if (!equal(expected, approval.tag)) throw new DecryptError('pairing approval not from your Mac');
+  const { envelope } = approval;
+  if (envelope[0] !== VERSION || envelope.length < 1 + 12 + 16) throw new DecryptError('bad pairing envelope');
+  const kek = await pairingKek(await ecdh(ctx.phone.privateKey, approval.ephPub), ctx.secret, approval.ephPub, ctx.phone.publicKey);
+  const payload = await open(kek, envelope.subarray(1, 13), pairingAad(ctx.pairingId), envelope.subarray(13));
+  const epoch = readU32(payload, 0);
+  const idLen = readU32(payload, 4);
+  if (payload.length !== 8 + idLen + 32) throw new DecryptError('bad pairing payload');
+  return { epoch, userId: new TextDecoder().decode(payload.subarray(8, 8 + idLen)), ak: payload.slice(8 + idLen) };
+}

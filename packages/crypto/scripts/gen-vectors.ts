@@ -21,6 +21,7 @@ import {
   wrapRecovery,
   type KeyPair,
 } from '../src/index.js';
+import { pairingVectors } from './pairing-vectors.js';
 
 async function exportPair(kp: KeyPair) {
   const jwk = await subtle.exportKey('jwk', kp.privateKey as CryptoKey);
@@ -83,6 +84,7 @@ const vectors = {
     nonce: hex(prfNonce),
     envelope: hex(await wrapForPasskey({ userId, epoch, credentialId }, prfOutput, ak, prfNonce)),
   },
+  pairing: await pairingVectors(ak, userId, epoch),
 };
 fs.writeFileSync(out, JSON.stringify(vectors, null, 2) + '\n');
 console.log(`wrote ${out}`);

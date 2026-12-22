@@ -77,6 +77,38 @@ struct Vectors {
     }
 }
 
+@Suite struct Pairing {
+    let v: Vectors
+    init() throws { v = try Vectors() }
+
+    @Test func reproducesTheSharedVectors() throws {
+        for p in v.json["pairing"] as! [[String: Any]] {
+            let secret = try Data(hex: p["secret"] as! String)
+            let pairingId = p["pairingId"] as! String
+            let phone = try P256.KeyAgreement.PrivateKey(rawRepresentation: Data(hex: (p["phone"] as! [String: String])["d"]!))
+            let eph = try P256.KeyAgreement.PrivateKey(rawRepresentation: Data(hex: (p["ephemeral"] as! [String: String])["d"]!))
+            let text = p["kind"] as! String == "qr"
+                ? V1.formatPairingQr(pairingId: pairingId, secret: secret)
+                : V1.formatPairingCode(lookup: UInt32(p["lookup"] as! Int), secret: secret)
+            #expect(text == p["text"] as! String)
+            let joinTag = try Data(hex: p["joinTag"] as! String)
+            #expect(V1.pairingJoinTag(secret: secret, pairingId: pairingId, phonePub: phone.publicKeyX963) == joinTag)
+            #expect(V1.verifyPairingJoin(secret: secret, pairingId: pairingId, phonePub: phone.publicKeyX963, tag: joinTag))
+            #expect(!V1.verifyPairingJoin(secret: secret, pairingId: pairingId, phonePub: eph.publicKeyX963, tag: joinTag))
+            let approval = try V1.approvePairing(
+                secret: secret, pairingId: pairingId, phonePub: phone.publicKeyX963, userId: v.userId, epoch: v.epoch, ak: v.ak,
+                ephemeral: eph, nonce: Data(hex: p["nonce"] as! String))
+            #expect(approval.envelope.hex == p["envelope"] as! String)
+            #expect(approval.tag.hex == p["approveTag"] as! String)
+        }
+    }
+
+    @Test func codeSecretsAre60Bits() {
+        for _ in 0..<50 { #expect(V1.randomPairingSecret(qr: false).first! >> 4 == 0) }
+        #expect(V1.randomPairingSecret(qr: true).count == 32)
+    }
+}
+
 @Suite struct Behavior {
     let ctx = V1.BlobContext(ak: V1.randomBytes(32), userId: String(repeating: "u", count: 22), docId: String(repeating: "d", count: 22), epoch: 1, kind: .changes)
 

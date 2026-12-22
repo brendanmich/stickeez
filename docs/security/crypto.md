@@ -148,9 +148,12 @@ The server stores `b64u(envelope)` and can't open any of them.
 ## 5. Pairing (Phase 3; plan §8.4)
 
 The pairing secret `S` is either:
-- **QR:** 32 random bytes, sent with the `pairingId`;
-- **Typed code:** 16 Crockford base32 characters. That's 80 bits: the first 20 are a lookup ID
-  sent to the server, and the remaining 60 bits form `S` (as 8 bytes, with the top 4 bits zero).
+- **QR:** 32 random bytes, sent with the `pairingId`. The QR code holds the text
+  `stickeez-pair:1:` ‖ `pairingId` ‖ `:` ‖ `b64u(S)`.
+- **Typed code:** 16 Crockford base32 characters, in groups of 4. That's 80 bits: the first 20
+  are a lookup ID sent to the server, and the remaining 60 bits form `S` (as 8 bytes, with the top
+  4 bits zero). The phone asks the server which `pairingId` the lookup ID belongs to; a wrong
+  answer only makes the tags below fail.
 
 ```
 K_S      = HKDF(S, salt = "", info = utf8("stickeez/v1/pairing-mac"), 32)

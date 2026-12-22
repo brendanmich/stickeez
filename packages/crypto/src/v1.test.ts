@@ -2,7 +2,17 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { b64u, base32, fromB64u, fromBase32, fromHex, hex } from './bytes.js';
 import {
+  approvePairing,
   decryptBlob,
+  formatPairingCode,
+  formatPairingQr,
+  importAccountKey,
+  openPairing,
+  pairingJoinTag,
+  parsePairingCode,
+  parsePairingQr,
+  randomPairingSecret,
+  verifyPairingJoin,
   DecryptError,
   docKey,
   encryptBlob,
@@ -63,6 +73,60 @@ describe('fixtures/crypto/v1.json (shared with Swift)', () => {
   it('formats and parses the recovery key', () => {
     expect(formatRecoveryKey(rk)).toBe(V.recoveryKeyText);
     expect(hex(parseRecoveryKey(V.recoveryKeyText))).toBe(V.inputs.rk);
+  });
+});
+
+describe('pairing (§5)', () => {
+  it('reproduces the shared pairing vectors, and the phone opens them', async () => {
+    for (const p of V.pairing) {
+      const secret = fromHex(p.secret);
+      const phone = await importKeyPair(fromHex(p.phone.d), fromHex(p.phone.publicKey));
+      const eph = await importKeyPair(fromHex(p.ephemeral.d), fromHex(p.ephemeral.publicKey));
+      if (p.kind === 'qr') expect(parsePairingQr(p.text)).toEqual({ pairingId: p.pairingId, secret });
+      else expect(parsePairingCode(p.text)).toEqual({ lookup: p.lookup, secret });
+      expect(p.kind === 'qr' ? formatPairingQr(p.pairingId, secret) : formatPairingCode(p.lookup, secret)).toBe(p.text);
+      expect(hex(await pairingJoinTag(secret, p.pairingId, phone.publicKey))).toBe(p.joinTag);
+      const approval = await approvePairing({ secret, pairingId: p.pairingId, phonePub: phone.publicKey, userId, epoch }, ak, eph, fromHex(p.nonce));
+      expect(hex(approval.envelope)).toBe(p.envelope);
+      expect(hex(approval.tag)).toBe(p.approveTag);
+      expect(await openPairing({ secret, pairingId: p.pairingId, phone }, approval)).toEqual({ epoch, userId, ak });
+    }
+  });
+
+  it('rejects a join or an approval made without the secret', async () => {
+    const secret = randomPairingSecret('code');
+    const phone = await generateKeyPair();
+    const attacker = await generateKeyPair();
+    const tag = await pairingJoinTag(secret, 'PAIRING', phone.publicKey);
+    expect(await verifyPairingJoin(secret, 'PAIRING', phone.publicKey, tag)).toBe(true);
+    expect(await verifyPairingJoin(secret, 'PAIRING', attacker.publicKey, tag)).toBe(false); // key swapped
+    expect(await verifyPairingJoin(secret, 'OTHER', phone.publicKey, tag)).toBe(false);
+    expect(await verifyPairingJoin(randomPairingSecret('code'), 'PAIRING', phone.publicKey, tag)).toBe(false);
+
+    const approval = await approvePairing({ secret, pairingId: 'PAIRING', phonePub: phone.publicKey, userId, epoch }, ak);
+    // A server that swaps in its own ephemeral key can't produce the tag.
+    const forged = await approvePairing({ secret: randomPairingSecret('code'), pairingId: 'PAIRING', phonePub: phone.publicKey, userId, epoch }, ak);
+    await expect(openPairing({ secret, pairingId: 'PAIRING', phone }, { ...approval, ephPub: forged.ephPub })).rejects.toThrow(DecryptError);
+    await expect(openPairing({ secret, pairingId: 'PAIRING', phone }, forged)).rejects.toThrow(DecryptError);
+    await expect(openPairing({ secret, pairingId: 'OTHER', phone }, approval)).rejects.toThrow(DecryptError);
+  });
+
+  it('reads typed codes the way people type them, and keeps the secret to 60 bits', () => {
+    const secret = randomPairingSecret('code');
+    expect(secret[0]! >> 4).toBe(0);
+    const code = formatPairingCode(0xabcde, secret);
+    expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    expect(parsePairingCode(code.toLowerCase().replace(/-/g, ' '))).toEqual({ lookup: 0xabcde, secret });
+    expect(() => formatPairingCode(1 << 20, secret)).toThrow();
+    expect(() => parsePairingQr('https://example.com')).toThrow();
+  });
+
+  it('derives the same keys from a non-extractable account key', async () => {
+    const key = await importAccountKey(ak);
+    expect(await indexDocId(key, userId)).toBe(V.indexDocId);
+    expect(hex(await docKey(key, userId, docId))).toBe(V.docKey);
+    const b = V.blobs[1];
+    expect(hex(await decryptBlob({ ak: key, userId, docId, epoch, kind: b.kind }, fromHex(b.blob)))).toBe(b.plaintext);
   });
 });
 

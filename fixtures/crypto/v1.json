@@ -68,5 +68,44 @@
     "prfOutput": "9a70d9e21fd89c247808d50862d8c2210e825039c2238f4bdafa6bad3d390fde",
     "nonce": "cf7c997f17deab9defa9997e",
     "envelope": "01cf7c997f17deab9defa9997e096244a0bb50ae66abc49d6aa05d06c6252808cb0757bf10464b9dab6f3fcf12aba642b7bddc46727f0d7a15242fce73"
-  }
+  },
+  "pairing": [
+    {
+      "kind": "qr",
+      "pairingId": "bAfOmhBxdwjnuM1L_QxMHw",
+      "secret": "92adf1f49592439280b072fa3b2ebf673040c6cae87d56572e6c41302a0fda07",
+      "text": "stickeez-pair:1:bAfOmhBxdwjnuM1L_QxMHw:kq3x9JWSQ5KAsHL6Oy6_ZzBAxsrofVZXLmxBMCoP2gc",
+      "phone": {
+        "d": "6b14904abfcea901a3b64d78b11a8391f24e7b9655cd0a4276f6541abbd45bad",
+        "publicKey": "04c824f27228c31f0728314092dcb00d226b49e3b80a5b3451965c694e32437482a8eb777aaa01e43371ee6e91c6e0f25fead035c3e2f12114405553d4ff2278ad"
+      },
+      "joinTag": "02b19061d6ce935ca705d73147ec70b050cc25da6f4f3a5be925a2485cab663b",
+      "ephemeral": {
+        "d": "5804cb919911a5ca880c7baabcf02eb6eead4b7f168a418d6a92ebde44ca6027",
+        "publicKey": "04a7c4ac9278d991b4031e2c49ce65a7a89705f0c594d112702192141645e3ab75ec70effd1cd479b704c14d573a6bd273594baf1c9994349bf1dbf64c186e135b"
+      },
+      "nonce": "5d98d52727860edc4f8d6b13",
+      "envelope": "015d98d52727860edc4f8d6b13fc709b213259b8865df5f4be606132baf6596e19f6b6449079bb2c01793aa86d64b1b5f15273318836802fab744f5261dadb8f3b5833657781622f8338bbf13ef40d11654654a4dec5c00de90f20",
+      "approveTag": "873cac4ead608ab075a18756bf066bd509a01a0b8d40381913440e9965189141"
+    },
+    {
+      "kind": "code",
+      "pairingId": "CcopVWGaru3ivndf1Rbk-A",
+      "secret": "0f9481a58f787ba4",
+      "text": "F7JE-Z541-MP7Q-GYX4",
+      "lookup": 499278,
+      "phone": {
+        "d": "f8769d4f9367e545949611c04879d47a00e8bd6a7dbb16e39d3bf43dd358db7a",
+        "publicKey": "043958a2a2f50f2c48a5d12e80e466c68433346299191c69c8e2ad2ff320305cb09c4787b72f69fd4b427f045ee02f0f89422063e569966498b8fd19a0a5da3bca"
+      },
+      "joinTag": "670ccdde2dc64a1116fc2dc8f778e2c2a7b06950d3807ce67b34e98788189d5e",
+      "ephemeral": {
+        "d": "301e2d5fc688cbb65a758b2421bf88f1feb4c352485ac2a97f1d920223aed0b2",
+        "publicKey": "042835606502a5e5bd15ec62ad6bbbb450dc88f90f120924a940d265c11be93aa6c8a545bd055eba969270973c10c0bc414e5742237c58084d6e8db6e7f69a4858"
+      },
+      "nonce": "59f0b7eb80e30baf6fdd54ac",
+      "envelope": "0159f0b7eb80e30baf6fdd54ac73f70c60124739fa473d6d38a5bda522cbd434756ce29fc9200aa2333340e7e756cf1000fe153c33fcf95273adac6adf31a08acdc4b214051de4dbedf3696ffaeb38c8b987348fae0f5bd08ecc5d",
+      "approveTag": "a1be28d91f83d9c20280f4c6da3dcd3fcf8fc603fe9dea82cdab3da5e173233a"
+    }
+  ]
 }
