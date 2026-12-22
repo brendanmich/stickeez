@@ -2,6 +2,7 @@ packages:
   - packages/shared
   - packages/crypto
   - server
+  - web
   - e2e
 onlyBuiltDependencies:
   - better-sqlite3

@@ -12,7 +12,7 @@ const LogQuery = z.object({
   limit: z.coerce.number().int().min(1).max(MAX_PULL_LIMIT).default(MAX_PULL_LIMIT),
 });
 
-export function deviceSummary(d: DeviceRow, currentId?: string) {
+export function deviceSummary(d: DeviceRow, currentId?: string, connected?: boolean) {
   return {
     id: d.id,
     kind: d.kind,
@@ -23,6 +23,7 @@ export function deviceSummary(d: DeviceRow, currentId?: string) {
     lastSeenAt: d.last_seen_at,
     revokedAt: d.revoked_at,
     current: d.id === currentId,
+    ...(connected === undefined ? {} : { connected }),
   };
 }
 
@@ -44,7 +45,9 @@ export function userRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   app.get('/v1/devices', async (req) => {
     const { user, device } = auth(req);
-    return { devices: (await store.forUser(user.id).devices()).map((d) => deviceSummary(d, device.id)) };
+    return {
+      devices: (await store.forUser(user.id).devices()).map((d) => deviceSummary(d, device.id, ctx.hub.isConnected(user.id, d.id))),
+    };
   });
 
   app.delete('/v1/devices/:id', async (req, reply) => {

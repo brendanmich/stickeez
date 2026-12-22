@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AUTH_DEADLINE_MS } from '@stickeez/shared';
 import { dbPath, type DatabaseTarget } from './db/db.js';
 
@@ -9,6 +10,8 @@ export type Config = {
   rpId: string;
   secureCookies: boolean;
   dataDir: string;
+  /** The built PWA (web/dist). If it's missing, `/` serves a placeholder. */
+  webDir: string;
   /** SQLite in `dataDir`, or Postgres when STICKEEZ_DATABASE_URL (or Heroku's DATABASE_URL) is set. */
   database: DatabaseTarget;
   host: string;
@@ -81,6 +84,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     rpId: url.hostname,
     secureCookies: url.protocol === 'https:',
     dataDir: path.resolve(env.STICKEEZ_DATA_DIR ?? './data'),
+    webDir: env.STICKEEZ_WEB_DIR ? path.resolve(env.STICKEEZ_WEB_DIR) : fileURLToPath(new URL('../../web/dist/', import.meta.url)),
     host: env.STICKEEZ_HOST ?? '0.0.0.0',
     // PORT: what Heroku and similar hosts assign.
     port: int(env, 'STICKEEZ_PORT', int(env, 'PORT', 8080)),

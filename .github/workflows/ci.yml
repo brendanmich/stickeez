@@ -49,6 +49,8 @@ jobs:
           docker run -d --name smoke -p 8080:8080 -e STICKEEZ_PUBLIC_URL=http://localhost:8080 stickeez:ci
           for i in $(seq 1 30); do curl -fsS localhost:8080/healthz && break; sleep 1; done
           curl -fsS localhost:8080/healthz | grep '"ok":true'
+          curl -fsS localhost:8080/ | grep -q '<div id="root">'
+          curl -fsS localhost:8080/manifest.webmanifest | grep -q '"standalone"'
           docker logs smoke 2>&1 | grep -q 'setup#setup='
           docker run --rm -e STICKEEZ_PUBLIC_URL=http://localhost:8080 stickeez:ci dist/cli.js user invite --json | grep -q '"code"'
           docker rm -f smoke
@@ -74,9 +76,16 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Swift tests (crypto vectors, bridge, sync engine)
+        timeout-minutes: 25
         run: |
           (cd packages/StickeezCrypto && swift test)
           (cd packages/StickiesBridge && swift test)
           (cd apps/mac && swift test)
-      - name: End to end (real server + agent, temporary Stickies folder)
+      - name: End to end, Mac (real server + agent, temporary Stickies folder, pairing)
+        timeout-minutes: 10
         run: bash e2e/phase2.sh
+      - name: End to end, phone (the PWA in headless Chromium, two users)
+        timeout-minutes: 10
+        run: |
+          (cd e2e && npx playwright install chromium)
+          (cd e2e && npx tsx --conditions=source phase3.ts)

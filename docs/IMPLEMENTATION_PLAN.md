@@ -806,7 +806,7 @@ stickeez/
 │   ├── StickeezCrypto/         # Swift: envelopes, HKDF, AES-GCM, pairing protocol (CryptoKit)
 │   └── shared/                 # TS: protocol schemas (zod), envelope format, mark definitions
 ├── server/                     # TS: Fastify server, auth, blob log, admin, CLI
-├── web/                        # TS: the PWA (incl. web crypto + pairing implementation)
+├── web/                        # TS: the PWA (Vite + React; crypto and pairing come from packages/crypto)
 ├── fixtures/
 │   ├── rtfd/                   # RTFD ↔ marks golden fixtures
 │   └── crypto/                 # cross-language test vectors (Swift ↔ TS must agree)
@@ -915,6 +915,19 @@ objects, so the PWA must convert them (`String(x)`) before using them as keys.*
 **Exit:** a second user on the same server pairs their own phone and sees only their own notes.
 The phone survives a force-quit without re-pairing, and after its storage is wiped it recovers
 with a passkey or the recovery key.
+
+*Done (2026-12-21) in headless Chromium: `e2e/phase3.ts` runs the real server (serving the
+built PWA), real Mac agents for two users and a browser per phone with a virtual PRF passkey,
+and checks each exit criterion plus live edits and sign-out wiping local data. Deviations:
+- No pending device sessions: the phone polls with a claim token and gets its device and session
+  only once the Mac approves.
+- The Mac's pairing window shows a QR code and a typed code at once, each with its own secret.
+- Notes are rendered as formatted text without ProseMirror; the editor comes with Phase 4.
+- Automerge-repo isn't used: the phone keeps docs in IndexedDB itself.
+- The service worker is hand-written (no Workbox).
+- The PWA pre-compresses its files at server start, since Heroku's router doesn't compress.
+Still to do on a real iPhone (Phase 0 spike 5): install, IndexedDB and non-extractable key
+persistence, passkey PRF in standalone mode, camera QR scanning, reconnect after suspension.*
 
 ### Phase 4: Two-way editing
 

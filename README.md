@@ -2,8 +2,8 @@
 
 Sync macOS Stickies to your iPhone, end-to-end encrypted, through a server you host yourself.
 
-**Status:** early development. The server (accounts, sign-in, encrypted sync log) is in place; the
-Mac app and the phone app are next. See [the implementation plan](docs/IMPLEMENTATION_PLAN.md)
+**Status:** early development. The server, the Mac app (Stickies → server) and a read-only phone
+app (pairing, passkeys, live notes) work; editing on the phone is next. See [the implementation plan](docs/IMPLEMENTATION_PLAN.md)
 and the [decision records](docs/adr/).
 
 ## How it works

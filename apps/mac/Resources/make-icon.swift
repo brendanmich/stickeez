@@ -1,11 +1,16 @@
 // Draws the app icon: a yellow sticky note with a folded corner and a sync badge. Run by
-// make-icon.sh, which turns the PNG into AppIcon.icns. Usage: swift make-icon.swift <out.png>
+// make-icon.sh, which turns the PNG into AppIcon.icns and the PWA's icons.
+// Usage: swift make-icon.swift <out.png> [--opaque]   (--opaque: on a solid background, for iOS)
 import AppKit
 
 let size: CGFloat = 1024
 let image = NSImage(size: NSSize(width: size, height: size))
 image.lockFocus()
 let ctx = NSGraphicsContext.current!.cgContext
+if CommandLine.arguments.contains("--opaque") {
+    NSColor(calibratedRed: 0.957, green: 0.945, blue: 0.918, alpha: 1).setFill()
+    NSRect(x: 0, y: 0, width: size, height: size).fill()
+}
 
 // macOS icon grid: the artwork sits in the central 824 × 824 square.
 let note = NSRect(x: 100, y: 100, width: 824, height: 824)

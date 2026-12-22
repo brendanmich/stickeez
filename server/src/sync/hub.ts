@@ -78,6 +78,12 @@ export class Hub {
     }
   }
 
+  /** Whether a device has a sync connection open right now (the PWA's "Mac offline" banner). */
+  isConnected(userId: string, deviceId: string): boolean {
+    for (const conn of this.byUser.get(userId) ?? []) if (conn.deviceId === deviceId) return true;
+    return false;
+  }
+
   connectionCount(userId?: string): number {
     if (userId) return this.byUser.get(userId)?.size ?? 0;
     let n = 0;

@@ -1,4 +1,4 @@
-# stickeez server + (later) PWA. Build from the repo root:
+# Stickeez server, serving the PWA. Build from the repo root:
 #   docker build -t stickeez .
 # It lives at the root because Heroku always builds from the Dockerfile's own directory.
 FROM node:24-trixie-slim AS build
@@ -7,10 +7,14 @@ RUN npm install -g pnpm@10.34.10
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/
+COPY packages/crypto/package.json packages/crypto/
 COPY server/package.json server/
+COPY web/package.json web/
 RUN pnpm install --frozen-lockfile
 COPY packages/shared packages/shared
+COPY packages/crypto packages/crypto
 COPY server server
+COPY web web
 RUN pnpm -r build \
  && pnpm --filter @stickeez/server deploy --prod --legacy /out \
  && mkdir -p /data
@@ -19,11 +23,13 @@ RUN pnpm -r build \
 FROM gcr.io/distroless/nodejs24-debian13:nonroot
 WORKDIR /app
 COPY --from=build /out /app
+COPY --from=build /src/web/dist /app/web
 COPY --from=build --chown=65532:65532 /data /data
 # No STICKEEZ_PORT here: it would override the PORT that Heroku and similar hosts assign. The
 # default is 8080.
 ENV NODE_ENV=production \
     STICKEEZ_DATA_DIR=/data \
+    STICKEEZ_WEB_DIR=/app/web \
     STICKEEZ_HOST=0.0.0.0
 VOLUME /data
 EXPOSE 8080

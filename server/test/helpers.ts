@@ -66,6 +66,7 @@ export async function startServer(overrides: Partial<Config> = {}, logger: boole
       argon2: { memoryCost: 1024, timeCost: 1 },
       limits: { globalPerMinute: 100_000, authPerMinute: 100_000, failuresPerUsername: 5 },
       syncAuthDeadlineMs: 300,
+      webDir: '/nonexistent', // no PWA unless a test brings one (web.test.ts)
       ...overrides,
     },
   );

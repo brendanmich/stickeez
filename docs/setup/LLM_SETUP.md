@@ -1,8 +1,8 @@
 # Stickeez setup guide for AI assistants
 
 **Audience:** an AI coding assistant (Claude Code, Codex, Cursor, …) setting up Stickeez for a
-human who is present. Follow this guide exactly, in order. **Status: first draft (Phase 2).** It
-covers the server and the Mac app. The phone app arrives in Phase 3.
+human who is present. Follow this guide exactly, in order. **Status: draft (Phase 3).** It
+covers the server, the Mac app and the phone app (read-only for now).
 
 ## 0. Contract
 
@@ -96,6 +96,19 @@ Requirements: macOS 14 or later. No Apple Developer account is needed.
    - Run `~/Applications/Stickeez.app/Contents/MacOS/Stickeez status --json` until `lastPushedAt`
      changes (within a few seconds).
    - Don't ask what the word was.
+
+### 3b. Phone (optional)
+
+The phone app is served by the server itself; there is nothing to install from an app store.
+Nothing here runs on this computer: guide the human, don't type codes for them.
+
+**HUMAN checkpoint: pair the phone.** Tell the human:
+> On your iPhone, open your server's address in **Safari**, tap **Share → Add to Home Screen**,
+> then open **Stickeez** from the Home Screen (not from Safari). Choose **Pair with your Mac**. On
+> the Mac, choose **Pair a Phone…** in the Stickeez menu bar, and scan the code with the phone (or
+> type the 16-character code). Then offer to add a passkey. Tell me when you see your notes.
+
+Never ask for the pairing code; it gives the key to the notes to whoever enters it first.
 
 ## 4. If something fails
 

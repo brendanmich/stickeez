@@ -1,6 +1,6 @@
 #!/bin/bash
-# Regenerates AppIcon.icns from make-icon.swift. Only needed when the icon changes; the .icns is
-# committed so builds don't depend on it.
+# Regenerates AppIcon.icns and the PWA icons (web/public) from make-icon.swift. Only needed when
+# the icon changes; the outputs are committed so builds don't depend on it.
 set -euo pipefail
 cd "$(dirname "$0")"
 work=$(mktemp -d)
@@ -14,3 +14,11 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$set_dir" -o AppIcon.icns
 echo "Wrote $(pwd)/AppIcon.icns"
+
+# The PWA: iOS shows transparency as black, so these are drawn on a solid background.
+web=../../../web/public
+swift make-icon.swift "$work/opaque.png" --opaque
+sips -z 180 180 "$work/opaque.png" --out "$web/apple-touch-icon.png" >/dev/null
+sips -z 192 192 "$work/opaque.png" --out "$web/icon-192.png" >/dev/null
+sips -z 512 512 "$work/opaque.png" --out "$web/icon-512.png" >/dev/null
+echo "Wrote the PWA icons in web/public"
