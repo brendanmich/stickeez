@@ -25,7 +25,7 @@ struct StickeezApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(model: delegate.model, showWindow: delegate.showMainWindow)
+            MenuContent(model: delegate.model, showWindow: delegate.showMainWindow, showPairing: delegate.showPairWindow)
         } label: {
             MenuIcon(model: delegate.model)
         }
@@ -42,9 +42,11 @@ struct MenuIcon: View {
 /// Starts the agent at launch (menu content is only built when the menu opens, so this can't
 /// live in a view) and owns the setup / settings window.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model = AppModel()
+    let pair = PairModel()
     private var window: NSWindow?
+    private var pairWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let center = DistributedNotificationCenter.default()
@@ -80,5 +82,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func showPairWindow() {
+        if pairWindow == nil {
+            let view = PairView(
+                pair: pair, serverURL: model.config?.serverURL.host ?? "your server",
+                restart: { [weak self] in self?.pair.start(agent: self?.model.agent) },
+                close: { [weak self] in self?.pairWindow?.close() })
+            let hosting = NSHostingController(rootView: view)
+            hosting.sizingOptions = [] // fixed size, as for the main window
+            let w = NSWindow(contentViewController: hosting)
+            w.setContentSize(PairView.size)
+            w.title = "Pair a Phone"
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.delegate = self
+            w.center()
+            pairWindow = w
+        }
+        if pairWindow?.isVisible != true { pair.start(agent: model.agent) }
+        pairWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    nonisolated func windowWillClose(_ notification: Notification) {
+        Task { @MainActor in
+            if (notification.object as? NSWindow) === pairWindow { pair.stop() }
+        }
     }
 }

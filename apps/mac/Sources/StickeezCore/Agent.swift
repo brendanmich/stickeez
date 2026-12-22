@@ -35,6 +35,8 @@ public actor Agent {
     let engine: SyncEngine
     let session: Session
     let client: SyncClient
+    private let api: API
+    private let accountKey: Data
     private var watcher: StickiesWatcher?
     private var scanTask: Task<Void, Never>?
     private var rescanRequested = false
@@ -60,6 +62,8 @@ public actor Agent {
         let engine = try SyncEngine(paths: paths, userId: config.userId, deviceId: config.deviceId, epoch: config.keyEpoch, accountKey: ak)
         self.session = session
         self.engine = engine
+        self.api = api
+        self.accountKey = ak
         self.client = SyncClient(api: api, session: session, engine: engine)
     }
 
@@ -148,6 +152,12 @@ public actor Agent {
     private func permissionRecheckFired() {
         permissionRecheck = nil
         requestScan()
+    }
+
+    /// Starts pairing a phone with this account. Uses the agent's own session: a second one would
+    /// rotate the same refresh token, which the server treats as theft.
+    public func startPairing() async throws -> PhonePairing {
+        try await PhonePairing.start(api: api, session: session, userId: config.userId, epoch: config.keyEpoch, accountKey: accountKey)
     }
 
     public func confirmBulkDeletion() async throws {

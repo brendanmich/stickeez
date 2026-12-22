@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct MenuContent: View {
     @ObservedObject var model: AppModel
     let showWindow: () -> Void
+    let showPairing: () -> Void
 
     var body: some View {
         Text(statusLine)
@@ -25,6 +26,7 @@ struct MenuContent: View {
                 Button("Resume") { model.pause(nil) }
             }
         }
+        if model.isSetUp { Button("Pair a Phone…") { showPairing() } }
         Button(model.isSetUp ? "Settings…" : "Set Up Stickeez…") { showWindow() }
         Divider()
         Button("Quit Stickeez") { model.quit() }

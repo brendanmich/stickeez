@@ -248,8 +248,32 @@ enum Dev {
                 print("run failed: \(error)")
                 return 1
             }
+        case "pair":
+            // Opens a pairing and writes its QR text and code to --out for the end-to-end test,
+            // then approves the phone that joins. Run it while `dev run` is stopped: two processes
+            // refreshing the same token would look like theft to the server.
+            guard let out = opt("--out"), let config = try? AgentConfig.load(paths) else {
+                print("usage: Stickeez dev pair --out FILE (after create-account)")
+                return 2
+            }
+            do {
+                let agent = try Agent(paths: paths, config: config, secrets: secrets)
+                let pairing = try await agent.startPairing()
+                let file = URL(fileURLWithPath: out)
+                try JSONSerialization.data(withJSONObject: ["qr": pairing.qrText, "code": pairing.code]).write(to: file)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+                let end = await pairing.run(every: 0.3) { status in
+                    if case let .wrongCode(name) = status { print("wrong code from \(name)") }
+                }
+                print("pairing: \(end)")
+                if case .paired = end { return 0 }
+                return 1
+            } catch {
+                print("pair failed: \(error)")
+                return 1
+            }
         default:
-            print("dev commands: create-account, run")
+            print("dev commands: create-account, run, pair")
             return 2
         }
     }

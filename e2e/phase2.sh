@@ -115,11 +115,24 @@ note C3 "Written while the agent was off"
 state A1 B2 C3
 before=$(blob_count)
 "$AGENT" dev run >>"$T/agent.log" 2>&1 &
-pids+=($!)
+pids+=($!); AGENT_PID=$!
 wait_for 20 blobs_above "$before" || fail "nothing was pushed after restart"
 wait_for 10 outbox_empty || fail "outbox didn't drain after restart"
 OUT=$(verify)
 echo "$OUT" | grep -q '"B2":"Ideas for the weekend: hike"' && echo "$OUT" | grep -q '"C3":"Written while the agent was off"' \
   && echo "$OUT" | grep -q 'MARKER-zq81' && pass "edits and a new note made while quit are on the server" || fail "verifier saw: $OUT"
 
-echo "== all Phase 2 checks passed"
+echo "== 4. a phone pairs with this Mac (Phase 3), by QR code and by typed code"
+# `dev pair` uses the agent's session from the same files, so the agent stops first.
+kill "$AGENT_PID"; wait "$AGENT_PID" 2>/dev/null || true
+for mode in qr code; do
+  rm -f "$T/pairing.json"
+  "$AGENT" dev pair --out "$T/pairing.json" >"$T/pair.log" 2>&1 &
+  PAIR_PID=$!
+  OUT=$(cd "$ROOT/e2e" && npx tsx --conditions=source pair-phone.ts "$SERVER" "$T/pairing.json" "$mode" "$STICKEEZ_HOME/dev-recovery-key") \
+    || { cat "$T/pair.log"; fail "phone couldn't pair by $mode"; }
+  wait "$PAIR_PID" || { cat "$T/pair.log"; fail "the Mac didn't approve the $mode pairing"; }
+  echo "$OUT" | grep -q '"akMatches":true' && pass "paired by $mode; the phone holds the account key" || fail "pairing gave: $OUT"
+done
+
+echo "== all checks passed"

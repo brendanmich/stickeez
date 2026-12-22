@@ -1,4 +1,5 @@
 import Foundation
+import StickeezCrypto
 
 /// An error returned by the server (`{ error: { code, message } }`) or the network.
 public struct APIError: Error, Equatable, Sendable, CustomStringConvertible {
@@ -84,6 +85,44 @@ public struct API: Sendable {
 
     public func putEnvelopes(epoch: UInt32, _ envelopes: [EnvelopeDTO], accessToken: String) async throws -> PutEnvelopesResult {
         try await send("PUT", "/v1/keys/envelopes", body: ["epoch": AnyEncodable(epoch), "envelopes": AnyEncodable(envelopes)], token: accessToken)
+    }
+
+    // MARK: Pairing a phone (§8.4)
+
+    public struct PairingStart: Decodable, Sendable { public let pairingId: String; public let lookup: UInt32; public let expiresAt: Double }
+    public struct PairingStatus: Decodable, Sendable {
+        public let state: String
+        public let phonePub: String?
+        public let tag: String?
+        public let name: String?
+        public let expiresAt: Double
+    }
+    struct PairingResult: Decodable { let state: String }
+
+    public func startPairing(accessToken: String) async throws -> PairingStart {
+        try await send("POST", "/v1/pairing", token: accessToken)
+    }
+
+    public func pairingStatus(_ id: String, accessToken: String) async throws -> PairingStatus {
+        try await send("GET", "/v1/pairing/\(id)", token: accessToken)
+    }
+
+    public func approvePairing(_ id: String, _ approval: V1.PairingApproval, accessToken: String) async throws {
+        let _: PairingResult = try await send("POST", "/v1/pairing/\(id)/approve", body: [
+            "ephPub": AnyEncodable(Base64URL.encode(approval.ephPub)),
+            "envelope": AnyEncodable(Base64URL.encode(approval.envelope)),
+            "tag": AnyEncodable(Base64URL.encode(approval.tag)),
+        ], token: accessToken)
+    }
+
+    /// Returns the pairing's state afterwards: "open" (another try) or "failed".
+    public func rejectPairing(_ id: String, accessToken: String) async throws -> String {
+        let r: PairingResult = try await send("POST", "/v1/pairing/\(id)/reject", token: accessToken)
+        return r.state
+    }
+
+    public func cancelPairing(_ id: String, accessToken: String) async throws {
+        let _: Empty = try await send("DELETE", "/v1/pairing/\(id)", token: accessToken)
     }
 
     public var syncURL: URL {
