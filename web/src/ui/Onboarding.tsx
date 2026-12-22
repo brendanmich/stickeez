@@ -105,7 +105,9 @@ function useBusy() {
       await f();
     } catch (err) {
       if (!webauthn.cancelled(err) && !(err instanceof DOMException && err.name === 'AbortError')) {
-        setError(err instanceof Error ? err.message : String(err));
+        // Browser errors (DOMException) read like "The object is in an invalid state.": say it plainly.
+        if (err instanceof DOMException) setError(`Something went wrong (${err.name}). Try again.`);
+        else setError(err instanceof Error ? err.message : String(err));
       }
     } finally {
       setBusy(false);
@@ -327,7 +329,16 @@ function PasskeyOffer({ onboarded, onDone }: { onboarded: Onboarded; onDone: () 
             disabled={busy}
             onClick={() =>
               run(async () => {
-                const { unlocks } = await addPasskey(onboarded);
+                let unlocks: boolean;
+                try {
+                  ({ unlocks } = await addPasskey(onboarded));
+                } catch (err) {
+                  if (!(err instanceof webauthn.PasskeyExists)) throw err;
+                  setResult(
+                    "You already have a passkey for this account, made before. Use it to sign in. Keep your recovery key too, in case that passkey can't unlock your notes.",
+                  );
+                  return;
+                }
                 setResult(
                   unlocks
                     ? 'Passkey added. It signs you in and unlocks your notes.'

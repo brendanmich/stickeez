@@ -29,6 +29,13 @@ function prfResult(cred: PublicKeyCredential): Uint8Array | undefined {
 
 export type Created = { response: Record<string, unknown>; credentialId: string; prf?: Uint8Array; prfEnabled: boolean };
 
+/** The platform already holds a passkey for this account (the server lists them as excluded). */
+export class PasskeyExists extends Error {
+  constructor() {
+    super('This phone already has a passkey for this account.');
+  }
+}
+
 export async function create(options: CreationOptionsJSON): Promise<Created> {
   const cred = (await navigator.credentials.create({
     publicKey: {
@@ -38,6 +45,10 @@ export async function create(options: CreationOptionsJSON): Promise<Created> {
       excludeCredentials: options.excludeCredentials?.map((c) => ({ ...c, id: buf(fromB64u(c.id)) })) ?? [],
       extensions: { prf: { eval: { first: buf(await prfSalt()) } } } as AuthenticationExtensionsClientInputs,
     },
+  }).catch((err: unknown) => {
+    // An excluded credential matched, e.g. one made before reinstalling, synced by iCloud Keychain.
+    if (err instanceof DOMException && err.name === 'InvalidStateError') throw new PasskeyExists();
+    throw err;
   })) as PublicKeyCredential | null;
   if (!cred) throw new Error('No passkey was created. Try again.');
   const r = cred.response as AuthenticatorAttestationResponse;

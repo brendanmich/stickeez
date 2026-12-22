@@ -5,6 +5,7 @@
 //   3. With its storage wiped, it recovers with the passkey alone, and with the recovery key.
 //   4. A second user pairs their own phone and sees only their own notes.
 //   5. Signing out deletes the phone's local data.
+//   6. Pairing again on a phone that kept its passkey (a reinstall) doesn't fail on the passkey offer.
 //   tsx phase3.ts        (builds web/ and the agent first; needs `npx playwright install chromium`)
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -257,6 +258,14 @@ async function main() {
     const dbs = await a.evaluate(async () => (await indexedDB.databases()).map((d) => d.name));
     if (dbs.includes('stickeez')) fail(`local database still exists: ${dbs}`);
     ok('signed out; the local database is gone');
+
+    console.log('== 6. set up again on a phone that still holds its passkey (a reinstall)');
+    await pairPhone(a, alice);
+    await a.getByRole('button', { name: 'Create a passkey' }).click();
+    await waitFor('the existing-passkey note', 15, () => shows(a, 'You already have a passkey for this account'));
+    await a.getByRole('button', { name: 'Continue' }).click();
+    await waitFor('notes after pairing again', 20, () => shows(a, 'LIVE-EDIT-7q'));
+    ok('offering a second passkey says the first one is still there, and carries on');
   } finally {
     await browser.close();
   }
