@@ -45,7 +45,7 @@ final class FakeKeyServer: URLProtocol, @unchecked Sendable {
             let initializing = Self.keyEpoch == nil
             if let r = envelopes.first(where: { $0["kind"] as? String == "recovery" })?["envelope"] as? String {
                 if let existing = Self.recovery, existing != r {
-                    return respond(409, ["error": ["code": "already_initialized", "message": "This account already has a recovery key"]])
+                    return respond(409, ["error": ["code": "already_initialized", "message": "This account already has a recovery key."]])
                 }
                 Self.recovery = r
             }

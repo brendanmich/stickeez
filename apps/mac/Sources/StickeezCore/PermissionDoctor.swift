@@ -60,11 +60,11 @@ public enum PermissionDoctor {
         var fix: String?
         switch data {
         case .ok where !fda:
-            fix = "Turn on Stickeez in System Settings → Privacy & Security → Full Disk Access. Stickies can be read for now, but without it access stops after the next update."
+            fix = "Turn on Stickeez in System Settings → Privacy & Security → Full Disk Access. Stickeez can read Stickies for now, but without it that stops after the next update."
         case .ok: fix = nil
-        case .missing: fix = "Open Stickies once so it creates its folder."
+        case .missing: fix = "Open Stickies once, so it creates its folder."
         case .denied, .pending:
-            fix = "Turn on Stickeez in System Settings → Privacy & Security → Full Disk Access. If it is already on, remove it with − and add it again (a rebuilt app needs a fresh entry)."
+            fix = "Turn on Stickeez in System Settings → Privacy & Security → Full Disk Access. If it's already on, remove it with − and add it again (a rebuilt app needs a fresh entry)."
         }
         return Report(stickiesData: data, fullDiskAccess: fda, accessibility: AXIsProcessTrusted(), fix: fix)
     }

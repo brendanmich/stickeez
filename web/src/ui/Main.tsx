@@ -5,6 +5,7 @@ import { signOut } from '../lib/account.js';
 import { authed } from '../lib/api.js';
 import { notesFrom, title, type Note } from '../lib/notes.js';
 import type { Sync } from '../lib/sync.js';
+import { count, statusLabel } from '../lib/words.js';
 import { NoteBody, noteBackground } from './NoteView.js';
 import { Pager } from './Pager.js';
 import { Settings, type DeviceSummary } from './Settings.js';
@@ -48,7 +49,7 @@ export function Main({ sync, onSignedOut, onSessionEnded }: Props) {
           {view === 'grid' ? '▭' : '▦'}
         </button>
         <div className="bar-title">
-          {view === 'grid' ? `${notes.length} notes` : notes[current] ? title(notes[current]!) : 'Stickeez'}
+          {view === 'grid' ? count(notes.length, 'note') : notes[current] ? title(notes[current]!) : 'Stickeez'}
           <StatusDot status={sync.status} />
         </div>
         <button className="icon" aria-label="Settings" onClick={() => setView('settings')}>
@@ -57,7 +58,7 @@ export function Main({ sync, onSignedOut, onSessionEnded }: Props) {
       </header>
       <MacBanner devices={devices} />
       {!notes.length ? (
-        <div className="center muted">{sync.status === 'live' ? 'No notes yet. Notes in Stickies on your Mac show up here.' : 'Getting your notes…'}</div>
+        <div className="center muted">{sync.status === 'live' ? 'No notes yet. Notes you write in Stickies on your Mac show up here.' : 'Getting your notes…'}</div>
       ) : view === 'grid' ? (
         <Grid
           notes={notes}
@@ -74,7 +75,7 @@ export function Main({ sync, onSignedOut, onSessionEnded }: Props) {
 }
 
 function StatusDot({ status }: { status: Sync['status'] }) {
-  const label = { live: 'Up to date', catchingUp: 'Syncing', connecting: 'Connecting', offline: 'Offline', signedOut: 'Signed out' }[status];
+  const label = statusLabel[status];
   return <span className={`dot ${status}`} title={label} aria-label={label} />;
 }
 
@@ -115,5 +116,5 @@ function MacBanner({ devices }: { devices: DeviceSummary[] }) {
   if (!macs.length || macs.some((m) => m.connected)) return null;
   const lastSeen = Math.max(...macs.map((m) => m.lastSeenAt ?? 0));
   if (Date.now() - lastSeen < 2 * 60_000) return null;
-  return <div className="banner">Your Mac is offline. Notes here are as of when it was last online.</div>;
+  return <div className="banner">Your Mac is offline. You're seeing your notes as of when it was last online.</div>;
 }

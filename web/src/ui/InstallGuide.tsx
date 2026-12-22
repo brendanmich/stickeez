@@ -17,7 +17,7 @@ export function InstallGuide({ onContinue }: { onContinue: () => void }) {
     <main className="page narrow">
       <img src="/icon-192.png" alt="" className="hero-icon" />
       <h1>Add Stickeez to your Home Screen</h1>
-      <p>Stickeez runs as an app on your Home Screen. Set it up from there, not from this Safari tab.</p>
+      <p>Stickeez runs as an app from your Home Screen. Set it up there, not in this Safari tab.</p>
       <ol className="steps">
         <li>
           Tap <b>Share</b> <span aria-hidden>⎋</span> at the bottom of Safari.
@@ -30,7 +30,7 @@ export function InstallGuide({ onContinue }: { onContinue: () => void }) {
         </li>
       </ol>
       <p className="muted small">
-        Your notes are encrypted on your devices. This server never sees them.{' '}
+        Your notes are encrypted on your devices, so this server can't read them.{' '}
         <button className="link" onClick={onContinue}>
           Set up in Safari anyway
         </button>

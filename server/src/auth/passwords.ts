@@ -18,11 +18,11 @@ function commonPasswords(): Set<string> {
 
 export function checkPasswordStrength(password: string, username?: string): void {
   const weak = (message: string) => new ApiError(400, ErrorCode.WeakPassword, message);
-  if ([...password].length < MIN_PASSWORD_LENGTH) throw weak(`Use at least ${MIN_PASSWORD_LENGTH} characters`);
+  if ([...password].length < MIN_PASSWORD_LENGTH) throw weak(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
   const lower = password.toLowerCase();
-  if (new Set(lower).size < 4) throw weak('Use more different characters');
-  if (username && lower.includes(username.toLowerCase())) throw weak("Don't include your username");
-  if (commonPasswords().has(lower)) throw weak('That password is too common');
+  if (new Set(lower).size < 4) throw weak('Use more different characters.');
+  if (username && lower.includes(username.toLowerCase())) throw weak("Don't include your username.");
+  if (commonPasswords().has(lower)) throw weak('That password is too common. Choose another.');
 }
 
 export class PasswordHasher {

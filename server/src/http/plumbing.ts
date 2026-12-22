@@ -59,15 +59,15 @@ export function installPlumbing(app: FastifyInstance, ctx: Ctx): void {
     if (SAFE_METHODS.has(req.method) && !isUpgrade) return;
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== ctx.config.origin) {
-      throw new ApiError(403, ErrorCode.BadOrigin, 'Cross-origin request refused');
+      throw new ApiError(403, ErrorCode.BadOrigin, 'Cross-origin request refused.');
     }
     if (req.headers['sec-fetch-site'] === 'cross-site') {
-      throw new ApiError(403, ErrorCode.BadOrigin, 'Cross-site request refused');
+      throw new ApiError(403, ErrorCode.BadOrigin, 'Cross-site request refused.');
     }
   });
 
   app.setNotFoundHandler((req, reply) => {
-    void reply.code(404).send({ error: { code: ErrorCode.NotFound, message: `No route for ${req.method} ${req.url.split('?')[0]}` } });
+    void reply.code(404).send({ error: { code: ErrorCode.NotFound, message: `No route for ${req.method} ${req.url.split('?')[0]}.` } });
   });
 
   app.setErrorHandler((err: FastifyError | ApiError, req, reply) => {
@@ -75,12 +75,12 @@ export function installPlumbing(app: FastifyInstance, ctx: Ctx): void {
       return reply.code(err.status).send({ error: { code: err.code, message: err.message } });
     }
     const status = err.statusCode ?? 500;
-    if (status === 429) return reply.code(429).send({ error: { code: ErrorCode.RateLimited, message: 'Too many requests; slow down' } });
+    if (status === 429) return reply.code(429).send({ error: { code: ErrorCode.RateLimited, message: 'Too many requests. Wait a minute and try again.' } });
     if (status >= 400 && status < 500) {
       return reply.code(status).send({ error: { code: ErrorCode.BadRequest, message: err.message } });
     }
     req.log.error({ err }, 'unhandled error');
-    return reply.code(500).send({ error: { code: 'internal', message: 'Internal server error' } });
+    return reply.code(500).send({ error: { code: 'internal', message: 'Something went wrong on the server. Try again.' } });
   });
 }
 
@@ -120,7 +120,7 @@ export function requireAdmin(ctx: Ctx) {
   const session = requireSession(ctx);
   return async (req: FastifyRequest): Promise<void> => {
     await session(req);
-    if (req.auth!.user.role !== 'admin') throw new ApiError(403, ErrorCode.Forbidden, 'Admins only');
+    if (req.auth!.user.role !== 'admin') throw new ApiError(403, ErrorCode.Forbidden, 'Only an admin can do that.');
   };
 }
 
@@ -167,7 +167,7 @@ export function refreshTokenFrom(ctx: Ctx, req: FastifyRequest, bodyToken: strin
   if (bodyToken) return bodyToken;
   const cookie = req.cookies[REFRESH_COOKIE];
   if (cookie && req.headers.origin !== ctx.config.origin) {
-    throw new ApiError(403, ErrorCode.BadOrigin, 'Cookie sessions need a same-origin request');
+    throw new ApiError(403, ErrorCode.BadOrigin, 'Cookie sessions need a same-origin request.');
   }
   return cookie;
 }

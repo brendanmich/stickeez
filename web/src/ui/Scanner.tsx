@@ -38,8 +38,8 @@ export function Scanner({ onCode }: { onCode: (text: string) => void }) {
           }
         }, 250);
       })
-      .catch(() => setError('The camera isn’t available. Allow camera access for Stickeez, or type the code instead.'));
-    if (!navigator.mediaDevices) setError('This browser can’t use the camera here. Type the code instead.');
+      .catch(() => setError("Couldn't use the camera. Allow camera access for Stickeez, or type the code instead."));
+    if (!navigator.mediaDevices) setError("This browser can't use the camera here. Type the code instead.");
     return () => {
       cancelled = true;
       clearInterval(timer);

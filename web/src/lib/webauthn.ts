@@ -39,7 +39,7 @@ export async function create(options: CreationOptionsJSON): Promise<Created> {
       extensions: { prf: { eval: { first: buf(await prfSalt()) } } } as AuthenticationExtensionsClientInputs,
     },
   })) as PublicKeyCredential | null;
-  if (!cred) throw new Error('No passkey was created');
+  if (!cred) throw new Error('No passkey was created. Try again.');
   const r = cred.response as AuthenticatorAttestationResponse;
   const prf = prfResult(cred);
   const enabled = (cred.getClientExtensionResults() as { prf?: { enabled?: boolean } }).prf?.enabled === true;
@@ -76,7 +76,7 @@ export async function get(options: RequestOptionsJSON, credentialId?: string): P
       extensions: { prf: { eval: { first: buf(await prfSalt()) } } } as AuthenticationExtensionsClientInputs,
     },
   })) as PublicKeyCredential | null;
-  if (!cred) throw new Error('No passkey was chosen');
+  if (!cred) throw new Error('No passkey was chosen. Try again.');
   const r = cred.response as AuthenticatorAssertionResponse;
   const prf = prfResult(cred);
   return {

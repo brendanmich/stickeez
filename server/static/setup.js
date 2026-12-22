@@ -7,8 +7,13 @@
   const resetToken = params.get('reset');
   const token = setupToken || resetToken;
 
+  // The icon comes from the phone app's files; a server built without them has none.
+  const icon = $('icon');
+  if (icon.complete && !icon.naturalWidth) icon.remove();
+  else icon.addEventListener('error', () => icon.remove());
+
   if (!token) {
-    $('intro').textContent = 'This page needs a setup or reset link. Ask your server admin for one.';
+    $('intro').textContent = 'This page needs a setup link or a reset link. Ask your server admin for one.';
     return;
   }
   // Drop the token from the address bar and history.
@@ -17,11 +22,13 @@
   if (setupToken) {
     $('title').textContent = 'Create the admin account';
     $('intro').textContent =
-      'Choose the username and password for this server’s administrator. To sync notes, you then sign in with them from the Stickeez Mac app.';
+      "Choose a username and password for this server's admin. You'll use them to sign in from the Stickeez Mac app.";
+    $('submit').textContent = 'Create admin account';
   } else {
     $('title').textContent = 'Choose a new password';
-    $('intro').textContent = 'Pick a new password for your Stickeez account. Your notes stay encrypted; this doesn’t change your recovery key.';
+    $('intro').textContent = "Choose a new password for your Stickeez account. Your notes stay encrypted, and your recovery key doesn't change.";
     $('username-row').remove();
+    $('submit').textContent = 'Save password';
   }
   $('form').hidden = false;
 
@@ -30,7 +37,7 @@
     const message = $('message');
     message.textContent = '';
     if ($('password').value !== $('confirm').value) {
-      message.textContent = 'The passwords don’t match.';
+      message.textContent = "The passwords don't match.";
       return;
     }
     $('submit').disabled = true;
@@ -45,14 +52,14 @@
       if (res.ok) {
         $('form').remove();
         $('intro').textContent = setupToken
-          ? 'Done. Your admin account exists. Next, install the Stickeez Mac app and sign in with it.'
-          : 'Done. Sign in with your new password.';
+          ? 'Your admin account is ready. Next, install the Stickeez Mac app and sign in with it.'
+          : 'Your password is changed. Sign in with it from the Stickeez app.';
         return;
       }
       const data = await res.json().catch(() => ({}));
-      message.textContent = data?.error?.message || `Something went wrong (${res.status}).`;
+      message.textContent = data?.error?.message || `Something went wrong (HTTP ${res.status}). Try again.`;
     } catch {
-      message.textContent = 'Could not reach the server.';
+      message.textContent = "Couldn't reach the server. Check your connection and try again.";
     }
     $('submit').disabled = false;
   });

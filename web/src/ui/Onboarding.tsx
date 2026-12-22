@@ -51,14 +51,14 @@ export function Onboarding({ signedOut, existing, onDone, onStartOver }: Props) 
       {step.kind === 'welcome' && (
         <>
           <h1>Stickeez</h1>
-          <p>Your Mac's Stickies on this phone, end-to-end encrypted.</p>
+          <p>Your Mac's Stickies notes on this phone, end-to-end encrypted.</p>
           <button className="primary" onClick={() => setStep({ kind: 'pair' })}>
             Pair with your Mac
           </button>
           <button onClick={() => setStep({ kind: 'signin' })}>Sign in</button>
           <p className="muted small">
-            Pairing needs your Mac nearby: in the Stickeez menu bar, choose <b>Pair a Phone…</b> Sign in if you already set up
-            a passkey, or have your recovery key.
+            To pair, have your Mac nearby. To sign in instead, you need a passkey you added earlier, or your password and
+            recovery key.
           </p>
         </>
       )}
@@ -148,14 +148,14 @@ function Pair({ onBack, onPaired }: { onBack: () => void; onPaired: (o: Onboarde
     <>
       <h1>Pair with your Mac</h1>
       <p>
-        On your Mac, choose <b>Pair a Phone…</b> in the Stickeez menu bar.
+        On your Mac, click the Stickeez icon in the menu bar and choose <b>Pair a Phone…</b>
       </p>
       <div className="tabs">
         <button className={mode === 'scan' ? 'on' : ''} onClick={() => setMode('scan')}>
-          Scan code
+          Scan the code
         </button>
         <button className={mode === 'type' ? 'on' : ''} onClick={() => setMode('type')}>
-          Type code
+          Type the code
         </button>
       </div>
       {mode === 'scan' ? (
@@ -214,7 +214,7 @@ function SignIn({ signedOut, onBack, onSignedIn, onPairInstead }: SignInProps) {
   return (
     <>
       <h1>{signedOut ? 'Sign in again' : 'Sign in'}</h1>
-      {signedOut && <p>This phone was signed out. Your notes are still here; sign in to keep them in sync.</p>}
+      {signedOut && <p>This phone was signed out. Your notes are still here. Sign in to keep them in sync.</p>}
       {webauthn.supported() && (
         <button className="primary" disabled={busy} onClick={() => run(async () => onSignedIn(await signInWithPasskey()))}>
           Sign in with a passkey
@@ -238,8 +238,8 @@ function SignIn({ signedOut, onBack, onSignedIn, onPairInstead }: SignInProps) {
           No password or passkey at hand?{' '}
           <button className="link" disabled={busy} onClick={() => run(onPairInstead)}>
             Pair with your Mac instead
-          </button>{' '}
-          (this phone's copy of your notes is deleted first).
+          </button>
+          . This deletes the notes on this phone first; your Mac keeps them.
         </p>
       )}
       {onBack && (
@@ -259,7 +259,7 @@ function Unlock({ signedIn, onUnlocked, onOtherWay }: { signedIn: SignedIn; onUn
       <h1>Unlock your notes</h1>
       <p>
         You're signed in as <b>{signedIn.session.user.username}</b>. Your notes are encrypted with a key only your devices have.
-        Enter your recovery key to get it on this phone.
+        Enter your recovery key to unlock them on this phone.
       </p>
       <form
         onSubmit={(e: FormEvent) => {
@@ -310,8 +310,8 @@ function PasskeyOffer({ onboarded, onDone }: { onboarded: Onboarded; onDone: () 
     <>
       <h1>Add a passkey?</h1>
       <p>
-        With a passkey you can sign in again without your Mac, for example if this phone's storage is ever cleared. Where the
-        passkey supports it, it also unlocks your notes.
+        A passkey lets you sign in again without your Mac, for example if this phone's storage is ever cleared. Most passkeys
+        also unlock your notes.
       </p>
       {result ? (
         <>
@@ -331,7 +331,7 @@ function PasskeyOffer({ onboarded, onDone }: { onboarded: Onboarded; onDone: () 
                 setResult(
                   unlocks
                     ? 'Passkey added. It signs you in and unlocks your notes.'
-                    : "Passkey added. It signs you in, but this passkey can't unlock your notes: keep your recovery key too.",
+                    : "Passkey added. It signs you in, but it can't unlock your notes, so keep your recovery key too.",
                 );
               })
             }

@@ -42,7 +42,7 @@ export class ChallengeStore {
     const p = pool.get(id);
     pool.delete(id);
     if (!p || p.expiresAt <= now || p.purpose !== purpose || p.userId !== userId) {
-      throw new ApiError(400, ErrorCode.BadRequest, 'Passkey challenge expired; try again');
+      throw new ApiError(400, ErrorCode.BadRequest, 'The passkey request expired. Try again.');
     }
     return p.challenge;
   }
@@ -82,7 +82,7 @@ export async function verifyRegistration(
     expectedRPID: config.rpId,
     requireUserVerification: true,
   }).catch(() => ({ verified: false as const }));
-  if (!result.verified) throw new ApiError(400, ErrorCode.BadRequest, 'Passkey could not be verified');
+  if (!result.verified) throw new ApiError(400, ErrorCode.BadRequest, "Couldn't verify that passkey. Try again.");
   const { credential, credentialBackedUp } = result.registrationInfo;
   await scope.addPasskey({
     credentialId: credential.id,
@@ -112,7 +112,7 @@ export async function verifyLogin(
   response: unknown,
 ): Promise<{ passkey: PasskeyRow; newCounter: number }> {
   const expectedChallenge = challenges.take(challengeId, 'login', null);
-  const fail = new ApiError(401, ErrorCode.InvalidCredentials, 'That passkey is not registered here');
+  const fail = new ApiError(401, ErrorCode.InvalidCredentials, "That passkey isn't registered on this server. Sign in with your password instead.");
   if (!passkey) throw fail;
   const result = await verifyAuthenticationResponse({
     response: response as AuthenticationResponseJSON,

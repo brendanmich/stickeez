@@ -60,7 +60,7 @@ export function adminRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.delete('/v1/admin/users/:id/devices/:deviceId', async (req, reply) => {
     const user = await target(req.params);
     const { deviceId } = req.params as { deviceId: string };
-    if (!(await store.forUser(user.id).revokeDevice(deviceId))) throw new ApiError(404, ErrorCode.NotFound, 'No such device');
+    if (!(await store.forUser(user.id).revokeDevice(deviceId))) throw new ApiError(404, ErrorCode.NotFound, "That device isn't on this account.");
     ctx.hub.closeDevice(user.id, deviceId);
     await audit(req, 'admin_revoke_device', { target: user.id, revoked: deviceId });
     return reply.code(204).send();
@@ -104,7 +104,7 @@ export function adminRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   app.delete('/v1/admin/invites/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
-    if (!(await store.revokeInvite(id))) throw new ApiError(404, ErrorCode.NotFound, 'No unused invite with that ID');
+    if (!(await store.revokeInvite(id))) throw new ApiError(404, ErrorCode.NotFound, 'No unused invite has that ID.');
     await audit(req, 'admin_revoke_invite', { invite: id });
     return reply.code(204).send();
   });

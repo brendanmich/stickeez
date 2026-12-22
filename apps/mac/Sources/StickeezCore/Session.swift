@@ -28,7 +28,7 @@ public actor Session {
 
     /// Saves the refresh token from a sign-in or account creation.
     public static func store(_ response: SessionResponse, in secrets: SecretStore) throws {
-        guard let token = response.refreshToken else { throw APIError(status: 0, code: "no_refresh_token", message: "The server didn't return a refresh token") }
+        guard let token = response.refreshToken else { throw APIError(status: 0, code: "no_refresh_token", message: "The server didn't return a session. Try signing in again.") }
         try secrets.set(.refreshToken, Data(token.utf8))
     }
 
@@ -46,7 +46,7 @@ public actor Session {
         if let refreshing { return try await refreshing.value }
         let task = Task { () throws -> String in
             guard let data = try secrets.get(.refreshToken), let token = String(data: data, encoding: .utf8) else {
-                throw APIError(status: 401, code: "unauthorized", message: "Not signed in")
+                throw APIError(status: 401, code: "unauthorized", message: "This Mac isn't signed in. Sign in again in Settings.")
             }
             let response = try await api.refresh(token)
             try Session.store(response, in: secrets)

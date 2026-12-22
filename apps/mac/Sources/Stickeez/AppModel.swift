@@ -48,10 +48,10 @@ final class AppModel: ObservableObject {
             self.agent = agent
             await agent.start()
         } catch SecretError.unreadableFromThisBuild {
-            error = "This build can't read the keychain items of the previous one. Update with scripts/mac/update.sh, or sign in again."
+            error = "This build of Stickeez can't read the keychain items of the previous one. Update with scripts/mac/update.sh, or sign in again."
             step = .unlock
         } catch {
-            self.error = "Couldn't start syncing: \(error)"
+            self.error = "Couldn't start syncing. \(error)"
         }
     }
 
@@ -84,7 +84,7 @@ final class AppModel: ObservableObject {
         var text = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.contains("://") { text = "https://\(text)" }
         guard let url = URL(string: text), let host = url.host, url.scheme == "https" || host == "localhost" || host == "127.0.0.1" else {
-            error = "Enter your server's https:// address."
+            error = "Enter your server's address. It starts with https://."
             return
         }
         busy = true
@@ -95,7 +95,7 @@ final class AppModel: ObservableObject {
             serverURL = url.absoluteString
             step = .account
         } catch {
-            self.error = "Couldn't reach a Stickeez server at \(url.absoluteString)."
+            self.error = "Couldn't reach a Stickeez server at \(url.absoluteString). Check the address and your connection."
         }
     }
 
@@ -137,7 +137,7 @@ final class AppModel: ObservableObject {
             self.config = try await AccountSetup(paths: paths, secrets: secrets).unlock(config: config, recoveryKey: recoveryKey)
             step = .permissions
         } catch {
-            self.error = "That recovery key didn't unlock this account."
+            self.error = "That recovery key doesn't unlock this account."
         }
     }
 
@@ -155,10 +155,10 @@ final class AppModel: ObservableObject {
         do {
             try LoginItem.register()
             if LoginItem.status != .enabled {
-                self.error = "The login item isn't on: \(LoginItem.describe(LoginItem.status)). Stickeez will run until you log out."
+                self.error = "Stickeez couldn't turn on its login item (\(LoginItem.describe(LoginItem.status))). It runs until you log out, then needs opening again."
             }
         } catch {
-            self.error = "Couldn't add the login item: \(error.localizedDescription). Stickeez will run until you log out."
+            self.error = "Stickeez couldn't add its login item (\(error.localizedDescription)). It runs until you log out, then needs opening again."
         }
         Launcher.ensureWatched()
         await startAgent()

@@ -6,6 +6,7 @@
 - **Working on the code:** the design is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md);
   decisions are in [`docs/adr/`](docs/adr/); the crypto spec is
   [`docs/security/crypto.md`](docs/security/crypto.md).
+  - Any text or styling people see follows [`docs/STYLEGUIDE.md`](docs/STYLEGUIDE.md).
   - TypeScript (server, shared packages): Node 24 (`nvm use`), pnpm 10. `pnpm test`, `pnpm typecheck`.
   - Swift (`packages/StickeezCrypto`, `packages/StickiesBridge`, `apps/mac`): `swift build` works with
     Command Line Tools; `swift test` needs Xcode's toolchain (Swift Testing).

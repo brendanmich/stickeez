@@ -14,9 +14,9 @@ struct MenuContent: View {
         Text(statusLine)
         if let detail = model.status?.detail, model.status?.state != "live" { Text(detail) }
         if (model.status?.pendingBulkDeletion ?? 0) > 0 {
-            Button("Confirm deleting \(model.status!.pendingBulkDeletion) notes…") { model.confirmBulkDeletion() }
+            Button("Confirm Deleting \(Words.count(model.status!.pendingBulkDeletion, "Note"))…") { model.confirmBulkDeletion() }
         }
-        if model.config?.recoveryKeyUnsaved == true { Text("⚠︎ No recovery key saved") }
+        if model.config?.recoveryKeyUnsaved == true { Text("⚠︎ Recovery key not saved") }
         Divider()
         if model.isSetUp {
             Button("Sync Now") { model.syncNow() }
@@ -36,22 +36,43 @@ struct MenuContent: View {
     var statusLine: String {
         guard model.isSetUp else { return "Stickeez · not set up" }
         guard let s = model.status else { return "Stickeez · starting…" }
+        let toSend = Words.count(s.outbox, "change") + " to send"
         switch s.state {
         case "live":
-            let ago = s.lastPushedAt.map { relative($0) } ?? "nothing sent yet"
-            return s.outbox > 0 ? "Syncing · \(s.outbox) queued" : "Synced · \(ago)"
-        case "catchingUp": return "Catching up…"
-        case "offline": return "Offline · \(s.outbox) changes queued"
-        case "paused": return "Paused"
+            if s.outbox > 0 { return "Syncing · \(toSend)" }
+            return s.lastPushedAt.map { "Synced · \(Words.ago($0))" } ?? "Synced"
+        case "offline": return s.outbox > 0 ? "Offline · \(toSend)" : "Offline"
         case "signedOut": return "Signed out · sign in again in Settings"
-        case "needsPermissions": return "Permissions need attention"
-        default: return s.state
+        default: return Words.status(s.state)
+        }
+    }
+}
+
+/// Shared wording (docs/STYLEGUIDE.md): the same status labels, counts and times as the phone app.
+enum Words {
+    static func status(_ state: String) -> String {
+        switch state {
+        case "live": "Synced"
+        case "catchingUp": "Syncing…"
+        case "connecting": "Connecting…"
+        case "offline": "Offline"
+        case "paused": "Paused"
+        case "signedOut": "Signed out"
+        case "needsPermissions": "Needs permission"
+        default: state
         }
     }
 
-    func relative(_ d: Date) -> String {
-        let s = Int(-d.timeIntervalSinceNow)
-        return s < 60 ? "\(s) s ago" : s < 3600 ? "\(s / 60) min ago" : "\(s / 3600) h ago"
+    /// "1 note", "2 notes".
+    static func count(_ n: Int, _ noun: String) -> String { "\(n) \(n == 1 ? noun : noun + "s")" }
+
+    /// "just now", "5 min ago", "3 hr ago", "2 days ago".
+    static func ago(_ date: Date, now: Date = Date()) -> String {
+        let s = max(0, Int(now.timeIntervalSince(date)))
+        if s < 60 { return "just now" }
+        if s < 3600 { return "\(s / 60) min ago" }
+        if s < 86_400 { return "\(s / 3600) hr ago" }
+        return "\(count(s / 86_400, "day")) ago"
     }
 }
 
@@ -96,8 +117,8 @@ struct ServerStep: View {
     @ObservedObject var model: AppModel
     var body: some View {
         Text("Welcome to Stickeez").font(.title2.bold())
-        Text("Stickeez syncs your Stickies to your phone through a server you or your admin run. Notes are encrypted on your devices; the server can't read them.")
-        TextField("Server address, e.g. notes.example.com", text: $model.serverURL)
+        Text("Stickeez syncs your Stickies notes to your phone through a server that you or your server admin run. Your notes are encrypted on your devices, so the server can't read them.")
+        TextField("Server address, like notes.example.com", text: $model.serverURL)
             .textFieldStyle(.roundedBorder)
             .onSubmit { Task { await model.checkServer() } }
         HStack { Spacer(); Button("Continue") { Task { await model.checkServer() } }.keyboardShortcut(.defaultAction) }
@@ -121,7 +142,7 @@ struct AccountStep: View {
         Form {
             if creating { TextField("Invite code", text: $invite) }
             TextField("Username", text: $username)
-            SecureField("Password (12+ characters)", text: $password)
+            SecureField("Password (at least 12 characters)", text: $password)
             if creating { SecureField("Repeat password", text: $confirm) }
         }
         HStack {
@@ -167,7 +188,7 @@ struct RecoveryKeyStep: View {
             Button("Go Back", role: .cancel) {}
             Button("Skip") { model.recoveryKeyHandled(saved: false) }
         } message: {
-            Text("If you lose all your devices and this key, your notes cannot be recovered by anyone, including your server admin. You can make a new key later in Settings.")
+            Text("If you lose all your devices and this key, no one can recover your notes, not even your server admin.")
         }
     }
 
@@ -198,8 +219,8 @@ struct PermissionsStep: View {
 
     var body: some View {
         Text("Allow access to Stickies").font(.title2.bold())
-        Text("Stickeez reads your notes from Stickies' folder. macOS needs you to allow this once in System Settings → Privacy & Security → Full Disk Access: turn on Stickeez.")
-        Label(allowed ? "Full Disk Access: on" : "Full Disk Access: not on yet",
+        Text("Stickeez reads your notes from Stickies' folder. macOS asks you to allow this once: in System Settings → Privacy & Security → Full Disk Access, turn on Stickeez.")
+        Label(allowed ? "Full Disk Access is on" : "Full Disk Access isn't on yet",
               systemImage: allowed ? "checkmark.circle.fill" : "exclamationmark.triangle")
         HStack {
             Button("Open System Settings") {
@@ -236,12 +257,12 @@ struct SettingsPane: View {
             LabeledContent("This Mac", value: c.deviceId)
         }
         if let s = model.status {
-            LabeledContent("Status", value: s.state)
+            LabeledContent("Status", value: Words.status(s.state))
             LabeledContent("Notes", value: "\(s.notes)")
         }
         LabeledContent("Login item", value: LoginItem.describe(LoginItem.status))
         if model.config?.recoveryKeyUnsaved == true {
-            Text("You haven't saved a recovery key. Without it, losing all your devices means losing your notes.").foregroundStyle(.orange)
+            Text("You haven't saved your recovery key. Without it, losing all your devices means losing your notes.").foregroundStyle(.orange)
         }
     }
 }

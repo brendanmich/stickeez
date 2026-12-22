@@ -152,7 +152,7 @@ export class Store {
   // ---- users ----
 
   async createUser(input: { username: string; passwordHash: string | null; role: Role }, now = Date.now()): Promise<UserRow> {
-    const taken = () => new ApiError(409, ErrorCode.UsernameTaken, 'That username is taken');
+    const taken = () => new ApiError(409, ErrorCode.UsernameTaken, 'That username is taken. Choose another.');
     if (await this.userByUsername(input.username)) throw taken();
     const id = randomId();
     try {
@@ -379,7 +379,7 @@ export class Store {
       }
       if (p.state !== 'approved') return { pairing: p };
       const user = await this.forUser(p.user_id).user({ lock: true });
-      if (user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled');
+      if (user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled. Ask your server admin.');
       const device = await this.createDevice(p.user_id, { kind: 'web', name: p.phone_name!, agreementPub: p.phone_pub! }, 'active', now);
       await this.db.run("UPDATE pairings SET state = 'done', lookup = NULL, device_id = ? WHERE id = ?", [device.id, p.id]);
       return { pairing: { ...p, state: 'done', device_id: device.id }, device };
@@ -397,7 +397,7 @@ export class Store {
       await this.forUser(userId).user({ lock: true }); // two sign-ins at once can't both take the last slot
       const quota = await this.effectiveQuota(userId);
       if (state !== 'revoked' && (await this.forUser(userId).activeDeviceCount()) >= quota.maxDevices) {
-        throw new ApiError(403, ErrorCode.DeviceLimit, `This account already has ${quota.maxDevices} devices. Revoke one first.`);
+        throw new ApiError(403, ErrorCode.DeviceLimit, `This account already has ${quota.maxDevices} devices, the most it can have. Remove one first.`);
       }
       const id = randomId();
       await this.db.run(
@@ -480,7 +480,7 @@ export class Store {
   async setQuota(scope: string, patch: QuotaPatch): Promise<void> {
     const ceiling = this.config.maxBlobBytesCeiling;
     if (patch.maxBlobBytes != null && patch.maxBlobBytes > ceiling) {
-      throw new ApiError(400, ErrorCode.BadRequest, `maxBlobBytes can't exceed the server limit of ${ceiling} bytes (STICKEEZ_MAX_BLOB_KB)`);
+      throw new ApiError(400, ErrorCode.BadRequest, `maxBlobBytes can't exceed the server limit of ${ceiling} bytes (STICKEEZ_MAX_BLOB_KB).`);
     }
     await this.tx(async () => {
       // Only fields present in the patch change; `null` clears an override, absent leaves it alone.
@@ -550,7 +550,7 @@ export class UserScope {
     const user = opts.lock
       ? await this.db.get<UserRow>(`SELECT * FROM users WHERE id = ?${this.store.forUpdate}`, [this.userId])
       : await this.store.userById(this.userId);
-    if (!user) throw new ApiError(401, ErrorCode.Unauthorized, 'Unknown user');
+    if (!user) throw new ApiError(401, ErrorCode.Unauthorized, "That account doesn't exist. Sign in again.");
     return user;
   }
 
@@ -585,20 +585,20 @@ export class UserScope {
       const user = await this.user({ lock: true }); // pushes for one user get consecutive seqs
       const quota = await this.store.effectiveQuota(this.userId);
       if (user.key_epoch === null) {
-        throw new ApiError(409, ErrorCode.AccountUninitialized, 'Finish setup on your Mac first');
+        throw new ApiError(409, ErrorCode.AccountUninitialized, 'Finish setting up Stickeez on your Mac first.');
       }
       if (input.epoch !== user.key_epoch) {
-        throw new ApiError(409, ErrorCode.WrongEpoch, `Current key epoch is ${user.key_epoch}`);
+        throw new ApiError(409, ErrorCode.WrongEpoch, `Current key epoch is ${user.key_epoch}.`);
       }
       const size = input.ciphertext.length;
       if (size > quota.maxBlobBytes) {
-        throw new ApiError(413, ErrorCode.BlobTooLarge, `Blob is ${size} bytes; the limit is ${quota.maxBlobBytes}`);
+        throw new ApiError(413, ErrorCode.BlobTooLarge, `This change is too large (${size} bytes; the limit is ${quota.maxBlobBytes}).`);
       }
       let removedBytes = 0;
       let removedBlobs = 0;
       if (input.coversSeq !== undefined) {
-        if (input.kind !== 'snapshot') throw new ApiError(400, ErrorCode.BadRequest, 'coversSeq is only valid for snapshots');
-        if (input.coversSeq > user.head_seq) throw new ApiError(400, ErrorCode.BadRequest, 'coversSeq is ahead of the log');
+        if (input.kind !== 'snapshot') throw new ApiError(400, ErrorCode.BadRequest, 'coversSeq is only valid for snapshots.');
+        if (input.coversSeq > user.head_seq) throw new ApiError(400, ErrorCode.BadRequest, 'coversSeq is ahead of the log.');
         const removed = await this.db.all<{ size: number }>('DELETE FROM blobs WHERE user_id = ? AND doc_id = ? AND seq <= ? RETURNING size', [
           this.userId,
           input.docId,
@@ -615,7 +615,7 @@ export class UserScope {
       const tooMany = usedBlobs > quota.maxBlobs && usedBlobs > user.used_blobs;
       if (tooBig || tooMany) {
         // Throwing rolls back the compaction above too.
-        throw new ApiError(507, ErrorCode.QuotaExceeded, 'Server storage full — contact your admin');
+        throw new ApiError(507, ErrorCode.QuotaExceeded, 'The server is out of storage. Ask your server admin.');
       }
       const seq = user.head_seq + 1;
       await this.db.run(
@@ -688,28 +688,28 @@ export class UserScope {
       const user = await this.user({ lock: true });
       let initialized = false;
       if (user.key_epoch === null) {
-        if (caller.kind !== 'mac') throw new ApiError(403, ErrorCode.MacRequired, 'Only the Mac app can set up encryption keys');
-        if (epoch !== 1) throw new ApiError(409, ErrorCode.WrongEpoch, 'The first key epoch must be 1');
+        if (caller.kind !== 'mac') throw new ApiError(403, ErrorCode.MacRequired, 'Only the Mac app can set up encryption keys.');
+        if (epoch !== 1) throw new ApiError(409, ErrorCode.WrongEpoch, 'The first key epoch must be 1.');
         if (!envelopes.some((e) => e.kind === 'recovery')) {
-          throw new ApiError(400, ErrorCode.BadRequest, 'Initial keys must include a recovery envelope');
+          throw new ApiError(400, ErrorCode.BadRequest, 'Initial keys must include a recovery envelope.');
         }
         await this.db.run('UPDATE users SET key_epoch = 1 WHERE id = ? AND key_epoch IS NULL', [this.userId]);
         initialized = true;
       } else if (epoch !== user.key_epoch) {
-        throw new ApiError(409, ErrorCode.WrongEpoch, `Current key epoch is ${user.key_epoch}`);
+        throw new ApiError(409, ErrorCode.WrongEpoch, `Current key epoch is ${user.key_epoch}.`);
       }
       for (const e of envelopes) {
         let owner = '';
         if (e.kind === 'device') {
           const device = e.deviceId ? await this.device(e.deviceId) : undefined;
-          if (!device || device.state === 'revoked') throw new ApiError(400, ErrorCode.BadRequest, 'Device envelope needs one of your active devices');
+          if (!device || device.state === 'revoked') throw new ApiError(400, ErrorCode.BadRequest, 'A device envelope needs one of your active devices.');
           owner = device.id;
         } else if (e.kind === 'passkey_prf') {
           const passkey = e.credentialId ? await this.passkey(e.credentialId) : undefined;
-          if (!passkey) throw new ApiError(400, ErrorCode.BadRequest, 'Passkey envelope needs one of your passkeys');
+          if (!passkey) throw new ApiError(400, ErrorCode.BadRequest, 'A passkey envelope needs one of your passkeys.');
           owner = passkey.credential_id;
         } else if (e.deviceId || e.credentialId) {
-          throw new ApiError(400, ErrorCode.BadRequest, 'Recovery envelopes have no device or credential');
+          throw new ApiError(400, ErrorCode.BadRequest, 'A recovery envelope has no device or credential.');
         } else if (!initialized) {
           // Replacing it would silently invalidate the recovery key the user saved (and two Macs
           // setting up at once would end up with different account keys). Resending the same one
@@ -719,7 +719,7 @@ export class UserScope {
             [this.userId, epoch],
           );
           if (existing && existing.envelope !== e.envelope) {
-            throw new ApiError(409, ErrorCode.AlreadyInitialized, 'This account already has a recovery key');
+            throw new ApiError(409, ErrorCode.AlreadyInitialized, 'This account already has a recovery key.');
           }
         }
         await this.db.run(

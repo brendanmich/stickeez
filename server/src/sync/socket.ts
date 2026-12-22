@@ -151,7 +151,7 @@ class SyncConnection {
     const quota = await store.effectiveQuota(session.user.id);
     try {
       if (!this.withinPushRate(session.device.id, quota.pushPerMinute)) {
-        throw new ApiError(429, ErrorCode.RateLimited, `More than ${quota.pushPerMinute} pushes a minute`);
+        throw new ApiError(429, ErrorCode.RateLimited, `More than ${quota.pushPerMinute} changes a minute. Slow down and try again.`);
       }
       const ciphertext = Buffer.from(msg.ciphertext, 'base64url');
       const { seq, usedBytes, usedBlobs } = await store.forUser(session.user.id).push({

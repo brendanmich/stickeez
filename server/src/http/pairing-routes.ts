@@ -18,7 +18,7 @@ import { pairingState, type PairingRow } from '../store.js';
 import { ApiError, parse, randomSecret, sha256 } from '../util.js';
 import { auth, clientInfo, requireSession, sendSession } from './plumbing.js';
 
-const notFound = () => new ApiError(404, ErrorCode.NotFound, 'No such pairing. Start again on your Mac.');
+const notFound = () => new ApiError(404, ErrorCode.NotFound, "That pairing isn't on this server. Get a new code on your Mac.");
 
 export function pairingRoutes(app: FastifyInstance, ctx: Ctx): void {
   const { store, tokens, config } = ctx;
@@ -42,15 +42,15 @@ export function pairingRoutes(app: FastifyInstance, ctx: Ctx): void {
     const target = await store.pairing(pairingId(req));
     if (target) {
       const user = await store.userById(target.user_id);
-      if (!user || user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled');
+      if (!user || user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled. Ask your server admin.');
       const quota = await store.effectiveQuota(user.id);
       if ((await store.forUser(user.id).activeDeviceCount()) >= quota.maxDevices) {
-        throw new ApiError(403, ErrorCode.DeviceLimit, `This account already has ${quota.maxDevices} devices. Remove one on another device first.`);
+        throw new ApiError(403, ErrorCode.DeviceLimit, `This account already has ${quota.maxDevices} devices, the most it can have. Remove one first.`);
       }
     }
     const claimToken = randomSecret();
     const joined = await store.joinPairing(pairingId(req), { ...body, claimHash: sha256(claimToken) });
-    if (!joined) throw new ApiError(409, ErrorCode.Conflict, 'This pairing code was already used or has expired. Start again on your Mac.');
+    if (!joined) throw new ApiError(409, ErrorCode.Conflict, 'This pairing code was already used or has expired. Get a new one on your Mac.');
     return { claimToken };
   });
 
@@ -61,7 +61,7 @@ export function pairingRoutes(app: FastifyInstance, ctx: Ctx): void {
     const { pairing, device } = result;
     if (!device) return pairingState(pairing) === 'joined' ? { state: 'waiting' } : { state: 'refused' };
     const user = (await store.userById(pairing.user_id))!;
-    if (user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled');
+    if (user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled. Ask your server admin.');
     await store.audit({ event: 'pairing_completed', userId: user.id, deviceId: device.id, detail: { mac: pairing.mac_device_id }, ...clientInfo(req) });
     const session = sendSession(ctx, reply, user, device, await tokens.issue(user.id, device.id));
     return { state: 'approved', ephPub: pairing.eph_pub!, envelope: pairing.envelope!, tag: pairing.approve_tag!, session };
@@ -81,8 +81,8 @@ export function pairingRoutes(app: FastifyInstance, ctx: Ctx): void {
 
     mac.post('/v1/pairing', async (req, reply): Promise<PairingStartRes> => {
       const { user, device } = auth(req);
-      if (device.kind !== 'mac') throw new ApiError(403, ErrorCode.MacRequired, 'Pair a phone from the Stickeez Mac app');
-      if (user.key_epoch === null) throw new ApiError(403, ErrorCode.AccountUninitialized, 'Finish setup on your Mac first');
+      if (device.kind !== 'mac') throw new ApiError(403, ErrorCode.MacRequired, 'Pair a phone from the Stickeez Mac app.');
+      if (user.key_epoch === null) throw new ApiError(403, ErrorCode.AccountUninitialized, 'Finish setting up Stickeez on your Mac first.');
       const p = await store.startPairing(user.id, device.id);
       await store.audit({ event: 'pairing_started', userId: user.id, deviceId: device.id, ...clientInfo(req) });
       reply.code(201);
@@ -101,7 +101,7 @@ export function pairingRoutes(app: FastifyInstance, ctx: Ctx): void {
       const p = await own(req);
       const body = parse(PairingApproveReq, req.body);
       if (!(await store.approvePairing(p.id, p.user_id, body))) {
-        throw new ApiError(409, ErrorCode.Conflict, 'No phone is waiting on this pairing');
+        throw new ApiError(409, ErrorCode.Conflict, 'No phone is waiting on this pairing.');
       }
       return { state: 'approved' };
     });

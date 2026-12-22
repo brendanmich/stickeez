@@ -44,13 +44,13 @@ export async function needsSetup(store: Store): Promise<boolean> {
 
 export async function requireUser(store: Store, idOrUsername: string): Promise<UserRow> {
   const user = (await store.userById(idOrUsername)) ?? (await store.userByUsername(idOrUsername.toLowerCase()));
-  if (!user) throw new ApiError(404, ErrorCode.NotFound, 'No such user');
+  if (!user) throw new ApiError(404, ErrorCode.NotFound, "That user doesn't exist.");
   return user;
 }
 
 async function guardLastAdmin(store: Store, user: UserRow): Promise<void> {
   if (user.role === 'admin' && user.disabled_at === null && (await store.activeAdminCount()) <= 1) {
-    throw new ApiError(409, ErrorCode.LastAdmin, 'This is the only active admin');
+    throw new ApiError(409, ErrorCode.LastAdmin, 'This is the only active admin. Make another admin first.');
   }
 }
 

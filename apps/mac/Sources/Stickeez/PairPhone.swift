@@ -22,7 +22,7 @@ final class PairModel: ObservableObject {
         stop()
         phase = .starting
         note = nil
-        guard let agent else { phase = .failed("Stickeez isn't running yet. Try again in a moment."); return }
+        guard let agent else { phase = .failed("Stickeez is still starting. Try again in a moment."); return }
         task = Task {
             do {
                 let p = try await agent.startPairing()
@@ -32,7 +32,7 @@ final class PairModel: ObservableObject {
                 phase = .showing(qr: p.qrText, code: p.code, expires: p.expiresAt)
                 let end = await p.run { status in
                     await MainActor.run { [weak self] in
-                        if case let .wrongCode(name) = status { self?.note = "\(name) entered a wrong code. Check it and try again." }
+                        if case let .wrongCode(name) = status { self?.note = "\(name) entered a wrong code. Check the code and try again." }
                     }
                 }
                 switch end {
@@ -43,7 +43,7 @@ final class PairModel: ObservableObject {
             } catch let e as APIError {
                 phase = .failed(e.message)
             } catch {
-                phase = .failed("Couldn't start pairing: \(error.localizedDescription)")
+                phase = .failed("Couldn't start pairing. \(error.localizedDescription)")
             }
         }
     }
@@ -72,20 +72,20 @@ struct PairView: View {
             case .starting:
                 ProgressView("Getting a code…")
             case let .showing(qr, code, expires):
-                Text("On your iPhone, open \(serverURL) in Safari and add it to your Home Screen (Share → Add to Home Screen). Open it from there and choose **Pair with your Mac**, then scan this code:")
+                Text("On your iPhone, open **\(serverURL)** in Safari and add it to your Home Screen (Share → Add to Home Screen). Open Stickeez from your Home Screen, choose **Pair with your Mac**, then scan this code:")
                     .fixedSize(horizontal: false, vertical: true)
                 if let image = Self.qrImage(qr) {
                     Image(nsImage: image).interpolation(.none).resizable().frame(width: 220, height: 220)
                         .frame(maxWidth: .infinity)
                 }
-                Text("Or type this code:")
+                Text("Or type this code instead:")
                 Text(code).font(.system(.title2, design: .monospaced)).textSelection(.enabled)
                     .frame(maxWidth: .infinity)
-                Text("The code works once and expires at \(expires.formatted(date: .omitted, time: .shortened)). Only a phone with this code can get the key to your notes.")
+                Text("The code works once and expires at \(expires.formatted(date: .omitted, time: .shortened)). Only a phone with this code can get the key to your notes, so don't share it.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if let note = pair.note { Text(note).foregroundStyle(.orange) }
             case let .paired(name):
-                Label("\(name) is paired. Your notes will appear on it in a moment.", systemImage: "checkmark.circle.fill")
+                Label("\(name) is paired. Your notes appear on it in a moment.", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                 Button("Done", action: close).keyboardShortcut(.defaultAction)
             case let .failed(message):

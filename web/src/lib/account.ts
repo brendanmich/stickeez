@@ -65,11 +65,11 @@ export async function pair(input: PairInput, onWaiting: () => void, signal: Abor
     try {
       code = parsePairingCode(input.code);
     } catch {
-      throw new Error('That code should be 16 letters and digits, like K7QM-3XPD-9RTV-WC4H.');
+      throw new Error('A pairing code is 16 letters and digits, like K7QM-3XPD-9RTV-WC4H.');
     }
     secret = code.secret;
     pairingId = (await call<{ pairingId: string }>('POST', '/v1/pairing/resolve', { lookup: code.lookup }).catch(() => {
-      throw new Error("That code isn't open on your server. Check it, or get a new one on your Mac.");
+      throw new Error("That code isn't waiting on your server. Check it, or get a new one on your Mac.");
     })).pairingId;
   }
   const device = await generateKeyPair();
@@ -83,13 +83,13 @@ export async function pair(input: PairInput, onWaiting: () => void, signal: Abor
   for (;;) {
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
     const r = await call<PairingClaimRes>('POST', '/v1/pairing/claim', { claimToken });
-    if (r.state === 'refused') throw new Error("Your Mac didn't accept this code. Check it, or get a new one on your Mac.");
+    if (r.state === 'refused') throw new Error("Your Mac didn't accept that code. Check it, or get a new one on your Mac.");
     if (r.state === 'approved') {
       const opened = await openPairing(
         { secret, pairingId, phone: device },
         { ephPub: fromB64u(r.ephPub), envelope: fromB64u(r.envelope), tag: fromB64u(r.tag) },
       );
-      if (opened.userId !== r.session.user.id) throw new Error('The pairing answer was for a different account.');
+      if (opened.userId !== r.session.user.id) throw new Error('Your Mac answered for a different account. Get a new code on your Mac and try again.');
       setSession(r.session);
       return { account: await saveAccount(r.session, device, opened.ak, opened.epoch), rawAk: opened.ak };
     }
@@ -151,7 +151,7 @@ export async function unlockWithRecoveryKey(s: SignedIn, text: string): Promise<
   }
   const env = await authed<Envelopes>('GET', '/v1/keys/envelopes');
   const e = env.envelopes.find((x) => x.kind === 'recovery');
-  if (!e || env.epoch === null) throw new Error('This account has no recovery key on the server.');
+  if (!e || env.epoch === null) throw new Error('This account has no recovery key on the server. Pair with your Mac instead.');
   const ak = await unwrapRecovery({ userId: s.session.user.id, epoch: env.epoch }, rk, fromB64u(e.envelope)).catch(() => {
     throw new Error("That recovery key doesn't unlock this account.");
   });
@@ -202,7 +202,7 @@ export async function endSession(): Promise<void> {
       await call('POST', '/v1/auth/logout', {});
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) {
-        throw new Error("Can't reach your server, so this phone is still on your account. Connect and try again.");
+        throw new Error("Couldn't reach your server, so this phone is still on your account. Check your connection and try again.");
       }
     }
   } finally {

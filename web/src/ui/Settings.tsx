@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { endSession, wipeLocal } from '../lib/account.js';
 import type { Sync } from '../lib/sync.js';
+import { ago, statusLabel } from '../lib/words.js';
 
 export type DeviceSummary = {
   id: string;
@@ -33,7 +34,7 @@ export function Settings({ sync, devices, onClose, onSignedOut }: { sync: Sync; 
         <dt>Server</dt>
         <dd>{location.host}</dd>
         <dt>Sync</dt>
-        <dd>{{ live: 'Up to date', catchingUp: 'Syncing…', connecting: 'Connecting…', offline: 'Offline', signedOut: 'Signed out' }[sync.status]}</dd>
+        <dd>{statusLabel[sync.status]}</dd>
       </dl>
       <h2>Devices</h2>
       <ul className="devices">
@@ -41,7 +42,7 @@ export function Settings({ sync, devices, onClose, onSignedOut }: { sync: Sync; 
           <li key={d.id}>
             <b>{d.name}</b> {d.current && <span className="muted">(this phone)</span>}
             <div className="muted small">
-              {d.kind === 'mac' ? 'Mac' : 'Phone or browser'} · {d.connected ? 'online now' : d.lastSeenAt ? `last seen ${new Date(d.lastSeenAt).toLocaleString()}` : 'never seen'}
+              {d.kind === 'mac' ? 'Mac app' : 'Phone app'} · {d.connected ? 'Online now' : d.lastSeenAt ? `Last seen ${ago(d.lastSeenAt)}` : 'Not seen yet'}
             </div>
           </li>
         ))}

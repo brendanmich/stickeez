@@ -1,26 +1,48 @@
+/* Tokens: the same block as server/static/setup.css (docs/STYLEGUIDE.md); a test keeps them in step. */
+/* tokens:start */
 :root {
   --bg: #f4f1ea;
-  --fg: #1f1d1a;
+  --surface: #fffdf8;
+  --text: #1f1d1a;
   --muted: #6d6860;
   --line: #d9d3c7;
-  --accent: #2e73f2;
+  --accent: #2667e0;
+  --on-accent: #ffffff;
   --danger: #c23a2b;
-  --card: #fffdf8;
-  --note-font: 'Helvetica Neue', Helvetica, -apple-system, system-ui, sans-serif;
-  --safe-top: env(safe-area-inset-top);
-  --safe-bottom: env(safe-area-inset-bottom);
-  --safe-left: env(safe-area-inset-left);
-  --safe-right: env(safe-area-inset-right);
+  --on-danger: #ffffff;
+  --success: #2f9e55;
+  --warning: #e3a21a;
+  --notice-bg: #fff1c2;
+  --notice-text: #5b4500;
+  --paper: #fde57a;
+  --radius: 12px;
+  --radius-lg: 16px;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1b1a18;
-    --fg: #ece8e1;
+    --surface: #262420;
+    --text: #ece8e1;
     --muted: #a19b91;
     --line: #3a3732;
-    --card: #262420;
+    --accent: #6b9ff8;
+    --on-accent: #0d1a33;
+    --danger: #ff8a7a;
+    --on-danger: #2a0d08;
+    --success: #4cc475;
+    --notice-bg: #3d3216;
+    --notice-text: #f3d98b;
   }
+}
+/* tokens:end */
+:root {
+  --note-font: 'Helvetica Neue', Helvetica, -apple-system, system-ui, sans-serif;
+  --note-text: #1f1d1a;
+  --safe-top: env(safe-area-inset-top);
+  --safe-bottom: env(safe-area-inset-bottom);
+  --safe-left: env(safe-area-inset-left);
+  --safe-right: env(safe-area-inset-right);
 }
 * {
   box-sizing: border-box;
@@ -38,7 +60,7 @@ body,
 }
 body {
   background: var(--bg);
-  color: var(--fg);
+  color: var(--text);
   font: 16px/1.45 -apple-system, system-ui, 'Segoe UI', sans-serif;
   -webkit-text-size-adjust: 100%;
   overscroll-behavior: none;
@@ -62,24 +84,33 @@ button {
   width: 100%;
   margin: 0.5rem 0;
   padding: 0.8rem 1rem;
-  border-radius: 12px;
+  border-radius: var(--radius);
   border: 1px solid var(--line);
-  background: var(--card);
+  background: var(--surface);
   cursor: pointer;
+  min-height: 2.75rem;
 }
 button:disabled {
   opacity: 0.5;
+  cursor: default;
+}
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
 }
 button.danger {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--on-danger);
+  font-weight: 600;
 }
 button.link {
   display: inline;
@@ -89,6 +120,7 @@ button.link {
   color: var(--accent);
   padding: 0.4rem 0;
   margin: 0;
+  min-height: 0;
 }
 button.icon {
   width: 2.75rem;
@@ -105,9 +137,9 @@ textarea {
   width: 100%;
   margin: 0.5rem 0;
   padding: 0.75rem 0.9rem;
-  border-radius: 12px;
+  border-radius: var(--radius);
   border: 1px solid var(--line);
-  background: var(--card);
+  background: var(--surface);
 }
 .code {
   font-family: ui-monospace, Menlo, monospace;
@@ -163,7 +195,7 @@ textarea {
   width: 100%;
   aspect-ratio: 1;
   object-fit: cover;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: #000;
 }
 .facts {
@@ -220,18 +252,18 @@ textarea {
   background: var(--muted);
 }
 .dot.live {
-  background: #2fb35a;
+  background: var(--success);
 }
 .dot.catchingUp,
 .dot.connecting {
-  background: #e3a21a;
+  background: var(--warning);
 }
 .banner {
   margin: 0 0.75rem 0.5rem;
   padding: 0.6rem 0.8rem;
-  border-radius: 10px;
-  background: #fff1c2;
-  color: #5b4500;
+  border-radius: var(--radius);
+  background: var(--notice-bg);
+  color: var(--notice-text);
   font-size: 0.9rem;
 }
 .pager {
@@ -259,7 +291,7 @@ textarea {
   overflow-y: auto;
   margin: 0;
   padding: 1.25rem 1.25rem 2rem;
-  color: #1f1d1a;
+  color: var(--note-text);
 }
 .note-text {
   font-family: var(--note-font);
@@ -317,6 +349,11 @@ textarea {
   border: 0;
   border-radius: 6px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-  color: #1f1d1a;
+  color: var(--note-text);
   overflow: hidden;
+}
+/* Notes keep Stickies' light colors in dark mode, so their text stays dark too. */
+.page-note .muted,
+.tile .muted {
+  color: rgba(0, 0, 0, 0.5);
 }

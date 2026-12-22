@@ -41,11 +41,11 @@ async function raw<T>(method: string, path: string, body?: unknown, token?: stri
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   } catch {
-    throw new ApiError(0, 'offline', "Can't reach the server. Check your connection.");
+    throw new ApiError(0, 'offline', "Couldn't reach the server. Check your connection and try again.");
   }
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data?.error?.code ?? `http_${res.status}`, data?.error?.message ?? `Server returned ${res.status}`);
+  if (!res.ok) throw new ApiError(res.status, data?.error?.code ?? `http_${res.status}`, data?.error?.message ?? `Something went wrong (HTTP ${res.status}). Try again.`);
   return data as T;
 }
 

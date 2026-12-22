@@ -61,8 +61,8 @@ public actor PhonePairing {
                             qrSecret: V1.randomPairingSecret(qr: true), codeSecret: V1.randomPairingSecret(qr: false))
     }
 
-    private static let expired = "The code expired. Start again to get a new one."
-    private static let tooManyWrong = "Too many wrong codes. Start again to get a new one."
+    private static let expired = "The code expired. Get a new code to try again."
+    private static let tooManyWrong = "Too many wrong codes were entered. Get a new code to try again."
 
     /// Waits for a phone and handles it, reporting each change, until paired, failed or expired.
     public func run(every interval: TimeInterval = 1, onChange: @escaping @Sendable (Status) async -> Void) async -> Status {

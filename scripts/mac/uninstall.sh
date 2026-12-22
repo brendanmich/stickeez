@@ -24,4 +24,4 @@ if [ "$identity" = 1 ]; then
   run security delete-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || true
   run security delete-generic-password -s "$SIGNING_PASS_SERVICE" -a password >/dev/null 2>&1 || true
 fi
-finish 0 "stickeez was removed.$([ "$purge" = 1 ] || echo ' Local sync state is kept; pass --purge-data to delete it.') Your Stickies notes were not touched."
+finish 0 "Stickeez was removed.$([ "$purge" = 1 ] || echo ' Local sync state is kept; pass --purge-data to delete it.') Your Stickies notes were not touched."

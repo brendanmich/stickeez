@@ -59,3 +59,17 @@ describe('the PWA', () => {
     expect((await devices()).find((d) => d.id === mac.deviceId)?.connected).toBe(false);
   });
 });
+
+describe('the style guide', () => {
+  // docs/STYLEGUIDE.md: the setup page and the phone app share one set of color tokens.
+  const tokens = (file: string) => {
+    const css = fs.readFileSync(new URL(file, import.meta.url), 'utf8');
+    const block = /\/\* tokens:start \*\/([\s\S]*?)\/\* tokens:end \*\//.exec(css);
+    if (!block) throw new Error(`${file} has no tokens block`);
+    return block[1]!.trim();
+  };
+
+  it('keeps the setup page and the phone app on the same tokens', () => {
+    expect(tokens('../static/setup.css')).toBe(tokens('../../web/src/styles.css'));
+  });
+});

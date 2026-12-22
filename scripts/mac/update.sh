@@ -13,7 +13,7 @@ while [ $# -gt 0 ]; do
     *) finish 2 "Unknown option $1" ;;
   esac
 done
-[ -d "$INSTALLED_APP" ] || finish 2 "stickeez isn't installed. Use scripts/mac/install.sh."
+[ -d "$INSTALLED_APP" ] || finish 2 "Stickeez isn't installed. Use scripts/mac/install.sh."
 old="$INSTALLED_APP/Contents/MacOS/Stickeez"
 
 # 1. Source: a release tag signed by a maintainer, or (explicitly) the current checkout.

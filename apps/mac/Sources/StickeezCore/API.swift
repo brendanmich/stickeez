@@ -158,7 +158,7 @@ public struct API: Sendable {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             let e = try? JSONDecoder().decode(ErrorBody.self, from: data)
-            throw APIError(status: status, code: e?.error.code ?? "http_\(status)", message: e?.error.message ?? "Server returned \(status)")
+            throw APIError(status: status, code: e?.error.code ?? "http_\(status)", message: e?.error.message ?? "Something went wrong (HTTP \(status)). Try again.")
         }
         if T.self == Empty.self { return Empty() as! T }
         return try JSONDecoder().decode(T.self, from: data)

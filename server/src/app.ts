@@ -39,7 +39,7 @@ export async function buildApp(
       const reply = res as unknown as FastifyReply; // the option's generic reply type is too narrow
       setSecurityHeaders(reply, config.publicUrl.startsWith('https:'), true);
       const status = err.statusCode ?? 400;
-      void reply.code(status).send({ error: { code: ErrorCode.BadRequest, message: status === 414 ? 'URL too long' : 'Malformed request' } });
+      void reply.code(status).send({ error: { code: ErrorCode.BadRequest, message: status === 414 ? 'URL too long' : "The request wasn't valid." } });
     },
   });
 

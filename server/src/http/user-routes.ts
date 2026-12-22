@@ -53,7 +53,7 @@ export function userRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.delete('/v1/devices/:id', async (req, reply) => {
     const { user, device } = auth(req);
     const { id } = req.params as { id: string };
-    if (!(await store.forUser(user.id).revokeDevice(id))) throw new ApiError(404, ErrorCode.NotFound, 'No such device');
+    if (!(await store.forUser(user.id).revokeDevice(id))) throw new ApiError(404, ErrorCode.NotFound, "That device isn't on this account.");
     ctx.hub.closeDevice(user.id, id);
     await store.audit({ event: 'device_revoked', userId: user.id, deviceId: device.id, detail: { revoked: id }, ...clientInfo(req) });
     return reply.code(204).send();
@@ -75,7 +75,7 @@ export function userRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.delete('/v1/passkeys/:credentialId', async (req, reply) => {
     const { user, device } = auth(req);
     const { credentialId } = req.params as { credentialId: string };
-    if (!(await store.forUser(user.id).deletePasskey(credentialId))) throw new ApiError(404, ErrorCode.NotFound, 'No such passkey');
+    if (!(await store.forUser(user.id).deletePasskey(credentialId))) throw new ApiError(404, ErrorCode.NotFound, "That passkey isn't on this account.");
     await store.audit({ event: 'passkey_removed', userId: user.id, deviceId: device.id, ...clientInfo(req) });
     return reply.code(204).send();
   });

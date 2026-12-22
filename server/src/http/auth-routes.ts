@@ -68,12 +68,12 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.post('/v1/accounts', strict, async (req, reply) => {
     const body = parse(CreateAccountReq, req.body);
     if (req.headers.origin !== undefined || body.device.kind !== 'mac') {
-      throw new ApiError(403, ErrorCode.MacRequired, 'Create your account from the Stickeez Mac app');
+      throw new ApiError(403, ErrorCode.MacRequired, 'Create your account in the Stickeez Mac app.');
     }
     const inviteHash = hashInviteCode(body.invite);
-    const invalidInvite = new ApiError(400, ErrorCode.InvalidInvite, 'That invite code is invalid, expired or already used');
+    const invalidInvite = new ApiError(400, ErrorCode.InvalidInvite, 'That invite code is wrong, expired or already used. Ask your server admin for a new one.');
     if (!(await store.usableInvite(inviteHash))) throw invalidInvite;
-    if (await store.userByUsername(body.username)) throw new ApiError(409, ErrorCode.UsernameTaken, 'That username is taken');
+    if (await store.userByUsername(body.username)) throw new ApiError(409, ErrorCode.UsernameTaken, 'That username is taken. Choose another.');
     checkPasswordStrength(body.password, body.username);
     const passwordHash = await hasher.hash(body.password);
     const { user, device } = await store.tx(async () => {
@@ -92,17 +92,17 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
     refuseBrowserMac(req, body.device.kind);
     // Count the attempt before the slow hash, so concurrent guesses can't all slip past the limit.
     if (!ctx.loginFailures.hit(body.username)) {
-      throw new ApiError(429, ErrorCode.RateLimited, 'Too many failed attempts; try again in 15 minutes');
+      throw new ApiError(429, ErrorCode.RateLimited, 'Too many failed attempts. Try again in 15 minutes.');
     }
     const user = await store.userByUsername(body.username);
     if (!(await hasher.verify(user?.password_hash, body.password))) {
       await store.audit({ event: 'login_failed', userId: user?.id ?? null, ...clientInfo(req) });
-      throw new ApiError(401, ErrorCode.InvalidCredentials, 'Wrong username or password');
+      throw new ApiError(401, ErrorCode.InvalidCredentials, 'Wrong username or password.');
     }
     const u = user!;
-    if (u.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled');
+    if (u.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled. Ask your server admin.');
     if (u.key_epoch === null && body.device.kind !== 'mac') {
-      throw new ApiError(403, ErrorCode.AccountUninitialized, 'Finish setup on your Mac first');
+      throw new ApiError(403, ErrorCode.AccountUninitialized, 'Finish setting up Stickeez on your Mac first.');
     }
     const device = await store.createDevice(u.id, body.device);
     ctx.loginFailures.reset(body.username);
@@ -170,9 +170,9 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx): void {
       body.response,
     );
     const user = (await store.userById(passkey.user_id))!;
-    if (user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled');
+    if (user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled. Ask your server admin.');
     if (user.key_epoch === null && body.device.kind !== 'mac') {
-      throw new ApiError(403, ErrorCode.AccountUninitialized, 'Finish setup on your Mac first');
+      throw new ApiError(403, ErrorCode.AccountUninitialized, 'Finish setting up Stickeez on your Mac first.');
     }
     const device = await store.tx(async () => {
       await store.updatePasskeyCounter(passkey.id, newCounter);
@@ -191,12 +191,12 @@ async function linkError(ctx: Ctx, token: string, purpose: 'setup' | 'reset'): P
       ? {
           expired: 'This setup link has expired (links last an hour). Restart the server to get a new link in its log.',
           used: 'This setup link was already used.',
-          unknown: 'This setup link is no longer valid. Use the newest link in the server log, or restart the server to get one.',
+          unknown: 'This setup link is no longer valid. Use the newest link in the server log, or restart the server to get a new one.',
         }[state]
       : {
-          expired: 'This link has expired. Ask your admin for a new one.',
-          used: 'This link was already used. Ask your admin for a new one if you need it.',
-          unknown: 'This link is not valid. Ask your admin for a new one.',
+          expired: 'This link has expired. Ask your server admin for a new one.',
+          used: 'This link was already used. Ask your server admin for a new one if you need it.',
+          unknown: "This link isn't valid. Ask your server admin for a new one.",
         }[state];
   return new ApiError(400, ErrorCode.BadRequest, message);
 }
@@ -207,6 +207,6 @@ async function linkError(ctx: Ctx, token: string, purpose: 'setup' | 'reset'): P
  */
 function refuseBrowserMac(req: FastifyRequest, kind: DeviceInfo['kind']): void {
   if (kind === 'mac' && req.headers.origin !== undefined) {
-    throw new ApiError(403, ErrorCode.MacRequired, 'Mac devices sign in from the Stickeez Mac app');
+    throw new ApiError(403, ErrorCode.MacRequired, 'A Mac signs in from the Stickeez Mac app.');
   }
 }

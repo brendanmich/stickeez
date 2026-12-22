@@ -129,7 +129,7 @@ const pageText = (page: Page) => page.evaluate(() => document.body.innerText);
 
 async function pairPhone(page: Page, mac: Mac) {
   await page.getByRole('button', { name: 'Pair with your Mac' }).click();
-  await page.getByRole('button', { name: 'Type code' }).click();
+  await page.getByRole('button', { name: 'Type the code' }).click();
   const { code, approved } = await mac.pair();
   await page.getByPlaceholder('XXXX-XXXX-XXXX-XXXX').fill(code);
   await page.getByRole('button', { name: 'Pair', exact: true }).click();

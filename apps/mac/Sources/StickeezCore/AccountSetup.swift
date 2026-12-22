@@ -46,7 +46,7 @@ public struct AccountSetup: Sendable {
         let session = Session(api: api, secrets: secrets)
         let env = try await api.envelopes(accessToken: session.token())
         guard let epoch = env.epoch, let recovery = env.envelopes.first(where: { $0.kind == "recovery" }) else {
-            throw APIError(status: 0, code: "no_recovery_envelope", message: "This account has no recovery key on the server")
+            throw APIError(status: 0, code: "no_recovery_envelope", message: "This account has no recovery key on the server.")
         }
         let ak = try V1.unwrapRecovery(userId: config.userId, epoch: epoch, rk: rk, envelope: Base64URL.decode(recovery.envelope))
         try secrets.set(.accountKey, ak)
