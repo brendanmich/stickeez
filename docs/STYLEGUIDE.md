@@ -86,8 +86,10 @@ The same words on every device:
 
 ## Look
 
-The brand comes from the icon: a **yellow note** with a **blue sync badge**. The interface is warm
-paper with blue for the one thing to do next.
+The icon (`apps/mac/Resources/icon-source.png`) is a stack of Stickies-colored notes, yellow in
+front, on a light ground. The interface stays quiet around the notes, which bring the color: warm
+paper for the page, and blue only for the one thing to do next. To change the icon, replace that
+file and run `apps/mac/Resources/make-icon.sh`.
 
 ### Color tokens (web)
 
@@ -109,7 +111,7 @@ tokens in `:root`; a server test keeps the two copies identical.
 | `--warning` | `#e3a21a` | `#e3a21a` | "Syncing" and "Connecting" dot |
 | `--notice-bg` | `#fff1c2` | `#3d3216` | Notice banners |
 | `--notice-text` | `#5b4500` | `#f3d98b` | Text on notice banners |
-| `--paper` | `#fde57a` | `#fde57a` | Brand yellow: theme color, icon |
+| `--paper` | `#fde57a` | `#fde57a` | Brand yellow: the theme color |
 
 Every text and background pair meets WCAG AA (4.5:1). Note colors come from Stickies itself and are
 shown as they are, with dark text, in both modes.
