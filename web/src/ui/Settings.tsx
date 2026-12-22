@@ -1,6 +1,6 @@
 // Settings (plan §5.2 screen 5), the Phase 3 part: account, devices, sign out.
 import { useState } from 'react';
-import { signOut } from '../lib/account.js';
+import { endSession, wipeLocal } from '../lib/account.js';
 import type { Sync } from '../lib/sync.js';
 
 export type DeviceSummary = {
@@ -16,6 +16,7 @@ export type DeviceSummary = {
 export function Settings({ sync, devices, onClose, onSignedOut }: { sync: Sync; devices: DeviceSummary[]; onClose: () => void; onSignedOut: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
   const { account } = sync;
   const active = devices.filter((d) => d.state === 'active');
   return (
@@ -54,14 +55,22 @@ export function Settings({ sync, devices, onClose, onSignedOut }: { sync: Sync; 
             disabled={busy}
             onClick={async () => {
               setBusy(true);
-              sync.stop();
-              await signOut();
-              onSignedOut();
+              setError(undefined);
+              try {
+                await endSession(); // first: if the server can't be told, nothing is deleted
+                await sync.stop();
+                await wipeLocal();
+                onSignedOut();
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+                setBusy(false);
+              }
             }}
           >
             Sign out and delete from this phone
           </button>
           <button onClick={() => setConfirming(false)}>Cancel</button>
+          {error && <p className="error">{error}</p>}
         </>
       ) : (
         <button onClick={() => setConfirming(true)}>Sign out…</button>

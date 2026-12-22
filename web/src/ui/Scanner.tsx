@@ -14,13 +14,15 @@ export function Scanner({ onCode }: { onCode: (text: string) => void }) {
     let stream: MediaStream | undefined;
     let timer: ReturnType<typeof setInterval> | undefined;
     let done = false;
+    let cancelled = false;
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     navigator.mediaDevices
       ?.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
       .then((s) => {
+        // Unmounted while the camera prompt was up: turn the camera straight off again.
+        if (cancelled || !video.current) return s.getTracks().forEach((t) => t.stop());
         stream = s;
-        if (!video.current) return;
         video.current.srcObject = s;
         void video.current.play();
         timer = setInterval(() => {
@@ -39,6 +41,7 @@ export function Scanner({ onCode }: { onCode: (text: string) => void }) {
       .catch(() => setError('The camera isn’t available. Allow camera access for Stickeez, or type the code instead.'));
     if (!navigator.mediaDevices) setError('This browser can’t use the camera here. Type the code instead.');
     return () => {
+      cancelled = true;
       clearInterval(timer);
       stream?.getTracks().forEach((t) => t.stop());
     };

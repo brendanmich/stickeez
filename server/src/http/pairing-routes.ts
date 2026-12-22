@@ -38,6 +38,16 @@ export function pairingRoutes(app: FastifyInstance, ctx: Ctx): void {
 
   app.post('/v1/pairing/:id/join', strict, async (req): Promise<PairingJoinRes> => {
     const body = parse(PairingJoinReq, req.body);
+    // Say so now, before the Mac approves, if the phone couldn't be added anyway.
+    const target = await store.pairing(pairingId(req));
+    if (target) {
+      const user = await store.userById(target.user_id);
+      if (!user || user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled');
+      const quota = await store.effectiveQuota(user.id);
+      if ((await store.forUser(user.id).activeDeviceCount()) >= quota.maxDevices) {
+        throw new ApiError(403, ErrorCode.DeviceLimit, `This account already has ${quota.maxDevices} devices. Remove one on another device first.`);
+      }
+    }
     const claimToken = randomSecret();
     const joined = await store.joinPairing(pairingId(req), { ...body, claimHash: sha256(claimToken) });
     if (!joined) throw new ApiError(409, ErrorCode.Conflict, 'This pairing code was already used or has expired. Start again on your Mac.');

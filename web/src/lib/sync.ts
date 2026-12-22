@@ -44,6 +44,9 @@ export class Sync {
   private listeners = new Set<() => void>();
   private stopped = false;
   private attempt = 0;
+  /** Bumped by every connect(): events from an older socket are ignored. */
+  private generation = 0;
+  private hiddenAt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private reauthTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -62,14 +65,17 @@ export class Sync {
   /** Loads what this phone already has, so notes show before (or without) a connection. */
   async load(): Promise<void> {
     this.indexId = await indexDocId(this.account.ak, this.account.userId);
+    let damaged = false;
     for (const [docId, bytes] of await idb.getAll<Uint8Array>('docs')) {
       try {
         this.docs.set(docId, A.load(bytes));
       } catch {
-        // A damaged doc is pulled again on the next reset; skip it for now.
+        damaged = true;
       }
     }
     this.state = (await idb.get<SyncState>('kv', 'sync')) ?? { cursor: 0 };
+    // A doc that won't load: read the whole log again (what's already here dedups).
+    if (damaged) this.state.cursor = 0;
     this.outbox = (await idb.get<OutboxItem[]>('kv', 'outbox')) ?? [];
     this.changed();
   }
@@ -81,22 +87,36 @@ export class Sync {
     window.addEventListener('online', this.onVisible);
   }
 
-  stop(): void {
+  /** Stops syncing; resolves once nothing more will be written (sign-out wipes right after). */
+  async stop(): Promise<void> {
     this.stopped = true;
+    this.generation++;
     clearTimeout(this.reconnectTimer);
     clearTimeout(this.reauthTimer);
     document.removeEventListener('visibilitychange', this.onVisible);
     window.removeEventListener('online', this.onVisible);
     this.ws?.close();
+    await this.queue.catch(() => {});
   }
 
-  /** Back in the foreground (iOS suspends sockets) or back online: reconnect now. */
+  /**
+   * Back in the foreground or back online: reconnect now if the socket is gone. iOS can leave a
+   * suspended socket looking open, so after a while in the background, start a fresh one anyway.
+   */
   private onVisible = () => {
-    if (document.visibilityState !== 'visible' || this.stopped) return;
-    if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+    if (this.stopped) return;
+    if (document.visibilityState === 'hidden') {
+      this.hiddenAt = Date.now();
+      return;
+    }
+    const stale = this.hiddenAt && Date.now() - this.hiddenAt > 20_000;
+    this.hiddenAt = 0;
+    const state = this.ws?.readyState;
+    if (this.status === 'connecting') return; // already on its way
+    if (stale || state === undefined || state === WebSocket.CLOSED || state === WebSocket.CLOSING) {
       clearTimeout(this.reconnectTimer);
       this.attempt = 0;
-      this.connect();
+      void this.connect();
     }
   };
 
@@ -108,30 +128,39 @@ export class Sync {
 
   private async connect(): Promise<void> {
     if (this.stopped) return;
+    const gen = ++this.generation;
+    const old = this.ws;
+    this.ws = undefined;
+    old?.close();
     this.setStatus('connecting');
     let t: string;
     try {
       t = await token();
     } catch (err) {
+      if (gen !== this.generation) return;
       if ((err as { status?: number }).status === 401) return this.setStatus('signedOut', 'Signed out');
       return this.retryLater();
     }
+    if (gen !== this.generation) return;
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/v1/sync`);
     this.ws = ws;
+    const current = () => gen === this.generation && this.ws === ws;
     ws.onopen = () => {
+      if (!current()) return ws.close();
       ws.send(JSON.stringify({ type: 'auth', token: t }));
       this.scheduleReauth();
       this.setStatus('catchingUp');
     };
     ws.onmessage = (ev) => {
+      if (!current()) return;
       // Strictly in order: each message may depend on the previous one's state.
-      this.queue = this.queue.then(() => this.onMessage(JSON.parse(String(ev.data)) as ServerMsg)).catch((err) => {
+      this.queue = this.queue.then(() => (current() ? this.onMessage(JSON.parse(String(ev.data)) as ServerMsg) : undefined)).catch((err) => {
         this.error = String(err);
         ws.close();
       });
     };
     ws.onclose = (ev) => {
-      if (this.ws !== ws) return;
+      if (!current()) return;
       clearTimeout(this.reauthTimer);
       if (ev.code === 4001 && this.status === 'signedOut') return;
       if (this.stopped) return;
@@ -167,8 +196,14 @@ export class Sync {
   }
 
   private async onMessage(msg: ServerMsg): Promise<void> {
+    if (this.stopped) return;
     switch (msg.type) {
       case 'hello':
+        // The session must be this phone's own: never run another account's log over this data.
+        if (msg.deviceId !== this.account.deviceId) {
+          this.ws?.close();
+          return this.setStatus('signedOut', 'Signed in as a different device');
+        }
         // A different log, or one that ends before our cursor: the server lost or restored data.
         // This phone keeps nothing the Mac doesn't have, so it simply reads everything again.
         if (this.state.logId && (this.state.logId !== msg.logId || msg.headSeq < this.state.cursor)) await this.reset();
@@ -195,7 +230,10 @@ export class Sync {
         return;
       case 'ack':
         this.outbox = this.outbox.filter((o) => o.clientId !== msg.clientId);
+        // Our own pushes aren't echoed back; acks and broadcasts arrive in order.
+        if (msg.seq === this.state.cursor + 1) this.state.cursor = msg.seq;
         await idb.put('kv', 'outbox', this.outbox);
+        await idb.put('kv', 'sync', this.state);
         return;
       case 'error':
         this.error = msg.message;
@@ -227,9 +265,10 @@ export class Sync {
 
   /** Docs first, then the cursor: after a crash the cursor can only lag, which re-pulls harmlessly. */
   private async persist(): Promise<void> {
-    const docs: [string, unknown][] = [...this.dirty].map((id) => [id, A.save(this.docs.get(id)!)]);
-    this.dirty.clear();
-    await idb.putMany('docs', docs);
+    if (this.stopped) return;
+    const ids = [...this.dirty];
+    await idb.putMany('docs', ids.map((id) => [id, A.save(this.docs.get(id)!)]));
+    for (const id of ids) this.dirty.delete(id); // only once they're written
     await idb.put('kv', 'sync', this.state);
   }
 
@@ -248,6 +287,7 @@ export class Sync {
     const index = this.docs.get(this.indexId);
     const { deviceId, deviceName, devicePub } = this.account;
     if (!index || index.devices?.[deviceId] || this.outbox.some((o) => o.docId === this.indexId)) return;
+    const heads = A.getHeads(index);
     const next = A.change(index, (d: any) => {
       d.devices ??= {};
       d.devices[deviceId] = {
@@ -257,13 +297,15 @@ export class Sync {
         addedAt: new Date(),
       };
     });
-    await this.enqueue(this.indexId, A.saveSince(next, A.getHeads(index)));
+    // `index` is outdated once changed: keep only `next` from here on, before anything can throw.
     this.docs.set(this.indexId, next);
     this.dirty.add(this.indexId);
+    await this.enqueue(this.indexId, A.saveSince(next, heads));
     await this.persist();
   }
 
   private async enqueue(docId: string, changes: Uint8Array): Promise<void> {
+    if (this.stopped) return;
     const { ak, userId, epoch } = this.account;
     const ct = await encryptBlob({ ak, userId, docId, epoch, kind: 'changes' }, changes);
     this.outbox.push({ clientId: b64u(crypto.getRandomValues(new Uint8Array(9))), docId, kind: 'changes', epoch, ciphertext: b64u(ct) });

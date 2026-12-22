@@ -358,8 +358,9 @@ export class Store {
     });
   }
 
+  /** Closes a pairing nobody has been approved on yet (an approved phone keeps its claim). */
   cancelPairing(id: string, userId: string): Promise<number> {
-    return this.db.run("UPDATE pairings SET state = 'failed', lookup = NULL WHERE id = ? AND user_id = ? AND state != 'done'", [id, userId]);
+    return this.db.run("UPDATE pairings SET state = 'failed', lookup = NULL WHERE id = ? AND user_id = ? AND state IN ('open', 'joined')", [id, userId]);
   }
 
   /**
@@ -369,9 +370,18 @@ export class Store {
   claimPairing(claimHash: string, now = Date.now()): Promise<{ pairing: PairingRow; device?: DeviceRow } | undefined> {
     return this.tx(async () => {
       const p = await this.db.get<PairingRow>(`SELECT * FROM pairings WHERE claim_hash = ?${this.forUpdate}`, [claimHash]);
-      if (!p || p.state !== 'approved' || p.expires_at <= now) return p && { pairing: p };
+      if (!p || p.expires_at <= now) return p && { pairing: p };
+      // Claimed already, and the answer may have been lost on the way: the same token gets the same
+      // device again (a fresh session), never a second one. Until the pairing expires.
+      if (p.state === 'done') {
+        const device = p.device_id ? await this.deviceById(p.device_id) : undefined;
+        return device?.state === 'active' ? { pairing: p, device } : { pairing: p };
+      }
+      if (p.state !== 'approved') return { pairing: p };
+      const user = await this.forUser(p.user_id).user({ lock: true });
+      if (user.disabled_at !== null) throw new ApiError(403, ErrorCode.Forbidden, 'This account is disabled');
       const device = await this.createDevice(p.user_id, { kind: 'web', name: p.phone_name!, agreementPub: p.phone_pub! }, 'active', now);
-      await this.db.run("UPDATE pairings SET state = 'done', lookup = NULL, claim_hash = NULL, device_id = ? WHERE id = ?", [device.id, p.id]);
+      await this.db.run("UPDATE pairings SET state = 'done', lookup = NULL, device_id = ? WHERE id = ?", [device.id, p.id]);
       return { pairing: { ...p, state: 'done', device_id: device.id }, device };
     });
   }

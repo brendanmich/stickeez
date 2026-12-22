@@ -32,8 +32,8 @@ export function Main({ sync, onSignedOut, onSessionEnded }: Props) {
 
   useEffect(() => {
     if (sync.status !== 'signedOut') return;
-    sync.stop();
-    if (sync.revoked) void signOut().then(onSignedOut);
+    // A revoked phone deletes what it has (a stolen phone shouldn't keep the notes).
+    if (sync.revoked) void sync.stop().then(() => signOut({ force: true })).then(onSignedOut);
     else onSessionEnded();
   }, [sync, sync.status, onSignedOut, onSessionEnded]);
 

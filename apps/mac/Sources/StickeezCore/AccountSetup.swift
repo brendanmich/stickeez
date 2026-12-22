@@ -115,15 +115,17 @@ public struct AccountSetup: Sendable {
         return EnvelopeDTO(kind: "device", deviceId: config.deviceId, envelope: Base64URL.encode(wrapped))
     }
 
-    /// The server has the keys: store the account key, create the index, show the recovery key.
+    /// The server has the keys: create the index, store the account key, show the recovery key.
+    /// config.json comes last: with it the app counts as set up, so an interruption before then
+    /// sends the user back to sign in, which finishes through the pending keys.
     private func complete(_ keys: PendingSetup, config: inout AgentConfig, key: KeyAgreementKey) async throws -> Outcome {
-        try secrets.set(.accountKey, keys.ak)
         config.keyEpoch = 1
         config.recoveryKeyUnsaved = true
-        try config.save(paths)
         let engine = try SyncEngine(paths: paths, userId: config.userId, deviceId: config.deviceId, epoch: 1, accountKey: keys.ak)
         try await engine.createIndex(deviceName: deviceName, agreementPub: Base64URL.encode(key.publicKeyX963))
         try await engine.save()
+        try secrets.set(.accountKey, keys.ak)
+        try config.save(paths)
         return .created(config: config, recoveryKey: V1.formatRecoveryKey(keys.rk))
     }
 

@@ -47,6 +47,9 @@ struct EngineState: Codable {
     var docs: [String: DocSync] = [:]
     var logId: String?
     var cursor = 0
+    /// The highest sequence number the server has confirmed (pulled, or acked for our own pushes).
+    /// Optional so older state files still load.
+    var highestSeq: Int?
     var lastPushedAt: Date?
     var lastPulledAt: Date?
     var pendingDeletion: [String] = []
@@ -246,6 +249,10 @@ public actor SyncEngine {
         sync.lastSeq = max(sync.lastSeq, seq)
         state.docs[item.docId] = sync
         state.lastPushedAt = now
+        state.highestSeq = max(state.highestSeq ?? 0, seq)
+        // The server never echoes our own pushes, and it sends acks and broadcasts in order: if
+        // this is the next number, everything before it has arrived.
+        if seq == state.cursor + 1 { state.cursor = seq }
         try compactIfNeeded(item.docId)
     }
 
@@ -268,8 +275,9 @@ public actor SyncEngine {
     /// A log that ends before our cursor was rolled back too (restored without `mark-restored`):
     /// treat it the same way, or this Mac would wait for sequence numbers already past.
     public func hello(logId: String, headSeq: Int) throws {
-        if let known = state.logId, known != logId || headSeq < state.cursor {
+        if let known = state.logId, known != logId || headSeq < max(state.cursor, state.highestSeq ?? 0) {
             state.cursor = 0
+            state.highestSeq = nil
             outbox.removeAll()
             for id in Array(state.docs.keys) { state.docs[id] = DocSync() }
             var ids = Set(state.notes.values.map(\.docId))
@@ -302,6 +310,7 @@ public actor SyncEngine {
     public func apply(_ blob: ServerBlob, live: Bool = false, now: Date = Date()) throws -> ApplyResult {
         defer {
             if !live || blob.seq == state.cursor + 1 { state.cursor = max(state.cursor, blob.seq) }
+            state.highestSeq = max(state.highestSeq ?? 0, blob.seq)
             state.lastPulledAt = now
         }
         guard blob.epoch == epoch else { return .skipped("epoch \(blob.epoch)") }

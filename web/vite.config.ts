@@ -21,7 +21,10 @@ function serviceWorker(): Plugin {
         .map((f) => '/' + path.relative(dir, path.join(f.parentPath, f.name)).split(path.sep).join('/'))
         .map((f) => (f === '/index.html' ? '/' : f))
         .sort();
-      const version = createHash('sha256').update(files.join('\n')).digest('hex').slice(0, 12);
+      // Contents, not just names: an icon or the manifest can change without being renamed.
+      const hash = createHash('sha256');
+      for (const f of files) hash.update(f).update(fs.readFileSync(path.join(dir, f === '/' ? 'index.html' : f.slice(1))));
+      const version = hash.digest('hex').slice(0, 12);
       const source = fs.readFileSync(path.resolve(import.meta.dirname, 'src/sw.js'), 'utf8');
       fs.writeFileSync(path.join(dir, 'sw.js'), source.replace("'__VERSION__'", JSON.stringify(version)).replace('__FILES__', JSON.stringify(files)));
     },

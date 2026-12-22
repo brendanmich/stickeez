@@ -133,7 +133,18 @@ async function pairPhone(page: Page, mac: Mac) {
   const { code, approved } = await mac.pair();
   await page.getByPlaceholder('XXXX-XXXX-XXXX-XXXX').fill(code);
   await page.getByRole('button', { name: 'Pair', exact: true }).click();
-  await approved;
+  // The Mac would otherwise wait out the whole 10-minute pairing before anything failed.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timeout')), 30_000);
+  });
+  try {
+    await Promise.race([approved, timeout]);
+  } catch {
+    fail(`${mac.user}'s Mac never approved the pairing`);
+  } finally {
+    clearTimeout(timer);
+  }
   await waitFor('the passkey offer', 20, () => shows(page, 'Add a passkey?'));
 }
 

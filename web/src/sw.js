@@ -23,9 +23,17 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
   const path = url.pathname;
   if (!FILES.includes(path)) return; // API, sync, setup page: straight to the network
-  // Network first for the page (so updates arrive), cache first for hashed assets.
+  // Network first for the page (so updates arrive), but not an error page from a server that's
+  // down, and not a long wait on a network that doesn't answer. Cache first for the rest.
   if (path === '/') {
-    event.respondWith(fetch(event.request).catch(() => caches.match('/')));
+    event.respondWith(
+      caches.match('/').then((cached) => {
+        const network = fetch(event.request).then((r) => (r.ok || !cached ? r : cached));
+        if (!cached) return network;
+        const timeout = new Promise((resolve) => setTimeout(() => resolve(cached), 3000));
+        return Promise.race([network, timeout]).catch(() => cached);
+      }),
+    );
   } else {
     event.respondWith(caches.match(path).then((hit) => hit ?? fetch(event.request)));
   }

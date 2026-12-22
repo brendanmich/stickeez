@@ -82,9 +82,29 @@ describe('pairing', () => {
     expect(log.statusCode).toBe(200);
     const devices = json(await s.app.inject({ method: 'GET', url: '/v1/devices', headers: bearer(mac.accessToken) })).devices;
     expect(devices.find((d: any) => d.id === result.session.deviceId)).toMatchObject({ kind: 'web', name: 'iPhone', state: 'active' });
-    expect(json(await post('/v1/pairing/claim', { claimToken }))).toEqual({ state: 'refused' });
     expect((await post('/v1/pairing/resolve', { lookup })).statusCode).toBe(404);
     expect(json(await status(pairingId)).state).toBe('done');
+
+    // The answer can get lost (the phone was suspended): claiming again gets the same device, not a
+    // second one. Closing the Mac's window now doesn't undo it.
+    await s.app.inject({ method: 'DELETE', url: `/v1/pairing/${pairingId}`, headers: bearer(mac.accessToken) });
+    const again = json(await post('/v1/pairing/claim', { claimToken }));
+    expect(again).toMatchObject({ state: 'approved', envelope: result.envelope, session: { deviceId: result.session.deviceId } });
+    const after = json(await s.app.inject({ method: 'GET', url: '/v1/devices', headers: bearer(mac.accessToken) })).devices;
+    expect(after.filter((d: any) => d.kind === 'web')).toHaveLength(1);
+    // Not once the device is revoked, or the pairing has expired.
+    await s.ctx.store.revokeDevice(result.session.deviceId);
+    expect(json(await post('/v1/pairing/claim', { claimToken }))).toEqual({ state: 'refused' });
+  });
+
+  it('refuses a join up front when the account has no room for another device, or is disabled', async () => {
+    await s.ctx.store.setQuota(mac.user.id, { maxDevices: 1 });
+    const { pairingId } = await start();
+    const full = await phoneJoins(pairingId, randomPairingSecret('code'));
+    expect(json(full.res).error.code).toBe('device_limit');
+    await s.ctx.store.setQuota(mac.user.id, { maxDevices: null });
+    await s.ctx.store.setDisabled(mac.user.id, true);
+    expect((await phoneJoins(pairingId, randomPairingSecret('code'))).res.statusCode).toBe(403);
   });
 
   it(`reopens after a wrong secret, and closes for good after ${PAIRING_MAX_FAILURES}`, async () => {

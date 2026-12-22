@@ -20,10 +20,26 @@ function open(): Promise<IDBDatabase> {
         req.result.close();
         opening = undefined;
       };
+      // iOS can drop the connection while the app is in the background.
+      req.result.onclose = () => (opening = undefined);
       resolve(req.result);
     };
-    req.onerror = () => reject(req.error);
+    req.onerror = () => {
+      opening = undefined;
+      reject(req.error);
+    };
   }));
+}
+
+/** Runs `f` on the open database, reopening once if the connection was lost underneath us. */
+async function withDb<T>(f: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  try {
+    return await f(await open());
+  } catch (err) {
+    if (!(err instanceof DOMException) || (err.name !== 'InvalidStateError' && err.name !== 'UnknownError')) throw err;
+    opening = undefined;
+    return f(await open());
+  }
 }
 
 function done<T>(req: IDBRequest<T>): Promise<T> {
@@ -33,36 +49,36 @@ function done<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
-export async function get<T>(store: StoreName, key: string): Promise<T | undefined> {
-  const db = await open();
-  return done(db.transaction(store).objectStore(store).get(key)) as Promise<T | undefined>;
+export function get<T>(store: StoreName, key: string): Promise<T | undefined> {
+  return withDb((db) => done(db.transaction(store).objectStore(store).get(key)) as Promise<T | undefined>);
 }
 
-export async function getAll<T>(store: StoreName): Promise<Map<string, T>> {
-  const db = await open();
-  const os = db.transaction(store).objectStore(store);
-  const [keys, values] = await Promise.all([done(os.getAllKeys()), done(os.getAll())]);
-  return new Map(keys.map((k, i) => [String(k), values[i] as T]));
+export function getAll<T>(store: StoreName): Promise<Map<string, T>> {
+  return withDb(async (db) => {
+    const os = db.transaction(store).objectStore(store);
+    const [keys, values] = await Promise.all([done(os.getAllKeys()), done(os.getAll())]);
+    return new Map(keys.map((k, i) => [String(k), values[i] as T]));
+  });
 }
 
 /** Writes several entries in one transaction, so they land together or not at all. */
 export async function putMany(store: StoreName, entries: [string, unknown][]): Promise<void> {
   if (!entries.length) return;
-  const db = await open();
-  const tx = db.transaction(store, 'readwrite');
-  for (const [k, v] of entries) tx.objectStore(store).put(v, k);
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
+  await withDb(async (db) => {
+    const tx = db.transaction(store, 'readwrite');
+    for (const [k, v] of entries) tx.objectStore(store).put(v, k);
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
   });
 }
 
 export const put = (store: StoreName, key: string, value: unknown) => putMany(store, [[key, value]]);
 
 export async function clear(store: StoreName): Promise<void> {
-  const db = await open();
-  await done(db.transaction(store, 'readwrite').objectStore(store).clear());
+  await withDb((db) => done(db.transaction(store, 'readwrite').objectStore(store).clear()));
 }
 
 /** Deletes everything this app stored on the device. */

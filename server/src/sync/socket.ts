@@ -56,7 +56,12 @@ class SyncConnection {
       clearTimeout(this.authTimer);
       clearTimeout(this.expiryTimer);
       clearInterval(this.pingTimer);
-      if (this.conn) this.ctx.hub.remove(this.conn);
+      if (this.conn) {
+        this.ctx.hub.remove(this.conn);
+        // last_seen_at is otherwise from when the socket opened, possibly hours ago; the phone's
+        // "Mac is offline" banner counts from here.
+        void this.ctx.store.touchDevice(this.conn.deviceId).catch(() => {});
+      }
     });
   }
 

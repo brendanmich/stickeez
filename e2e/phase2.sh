@@ -128,7 +128,7 @@ kill "$AGENT_PID"; wait "$AGENT_PID" 2>/dev/null || true
 for mode in qr code; do
   rm -f "$T/pairing.json"
   "$AGENT" dev pair --out "$T/pairing.json" >"$T/pair.log" 2>&1 &
-  PAIR_PID=$!
+  PAIR_PID=$!; pids+=($PAIR_PID)
   OUT=$(cd "$ROOT/e2e" && npx tsx --conditions=source pair-phone.ts "$SERVER" "$T/pairing.json" "$mode" "$STICKEEZ_HOME/dev-recovery-key") \
     || { cat "$T/pair.log"; fail "phone couldn't pair by $mode"; }
   wait "$PAIR_PID" || { cat "$T/pair.log"; fail "the Mac didn't approve the $mode pairing"; }

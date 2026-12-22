@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func showPairWindow() {
         if pairWindow == nil {
             let view = PairView(
-                pair: pair, serverURL: model.config?.serverURL.host ?? "your server",
+                pair: pair, serverURL: Self.address(model.config?.serverURL),
                 restart: { [weak self] in self?.pair.start(agent: self?.model.agent) },
                 close: { [weak self] in self?.pairWindow?.close() })
             let hosting = NSHostingController(rootView: view)
@@ -104,6 +104,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if pairWindow?.isVisible != true { pair.start(agent: model.agent) }
         pairWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// The server's address as typed into Safari: host, and port if there is one.
+    static func address(_ url: URL?) -> String {
+        guard let url, let host = url.host else { return "your server" }
+        return url.port.map { "\(host):\($0)" } ?? host
     }
 
     nonisolated func windowWillClose(_ notification: Notification) {

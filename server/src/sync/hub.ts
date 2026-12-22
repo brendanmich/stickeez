@@ -9,9 +9,13 @@ export type Conn = { socket: WebSocket; userId: string; deviceId: string; live: 
 /** A client this far behind on reading isn't keeping up; it reconnects and pulls instead. */
 const MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 
-export function send(socket: WebSocket, msg: ServerMsg): void {
+/**
+ * `shed`: drop the connection instead if it is too far behind. Only for live broadcasts: a reply
+ * to the client's own pull can legitimately be one large page, and dropping it would only repeat.
+ */
+export function send(socket: WebSocket, msg: ServerMsg, opts: { shed?: boolean } = {}): void {
   if (socket.readyState !== socket.OPEN) return;
-  if (socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+  if (opts.shed && socket.bufferedAmount > MAX_BUFFERED_BYTES) {
     socket.terminate();
     return;
   }
@@ -57,7 +61,7 @@ export class Hub {
    */
   broadcast(userId: string, msg: ServerMsg, except?: Conn): void {
     for (const conn of this.byUser.get(userId) ?? []) {
-      if (conn !== except && (conn.live || msg.type !== 'blobs')) send(conn.socket, msg);
+      if (conn !== except && (conn.live || msg.type !== 'blobs')) send(conn.socket, msg, { shed: true });
     }
   }
 

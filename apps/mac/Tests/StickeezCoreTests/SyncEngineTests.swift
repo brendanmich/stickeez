@@ -192,6 +192,25 @@ actor FakeLog {
         #expect(await mac.cursor == 0)
     }
 
+    @Test func ownAcksMoveTheCursorAndCountForRollbackDetection() async throws {
+        let mac = try account.engine()
+        try await mac.createIndex(deviceName: "Mac", agreementPub: "pub")
+        _ = try await mac.ingest([snapshot("A", "a")])
+        try await mac.hello(logId: "log-1", headSeq: 0)
+        try await mac.queueOutgoing()
+        _ = try await FakeLog().drain(mac) // acked as seqs 1 and 2
+        #expect(await mac.cursor == 2)
+        // Pushes acked beyond what was pulled still count: a log rolled back below them is a restore.
+        await mac.caughtUp(seq: 2)
+        _ = try await mac.ingest([snapshot("A", "a b")])
+        try await mac.queueOutgoing()
+        for item in await mac.pending { try await mac.acked(clientId: item.clientId, seq: 9) } // a gap: cursor stays
+        #expect(await mac.cursor == 2)
+        try await mac.hello(logId: "log-1", headSeq: 5)
+        #expect(await mac.cursor == 0)
+        #expect(await !mac.pending.isEmpty)
+    }
+
     @Test func aLogThatEndsBeforeTheCursorCountsAsRestored() async throws {
         let mac = try account.engine()
         try await mac.createIndex(deviceName: "Mac", agreementPub: "pub")

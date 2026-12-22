@@ -26,6 +26,8 @@ final class PairModel: ObservableObject {
         task = Task {
             do {
                 let p = try await agent.startPairing()
+                // Closed, or restarted, while the code was being made: drop this one.
+                if Task.isCancelled { await p.cancel(); return }
                 pairing = p
                 phase = .showing(qr: p.qrText, code: p.code, expires: p.expiresAt)
                 let end = await p.run { status in

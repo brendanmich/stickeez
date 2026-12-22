@@ -7,11 +7,14 @@ import { NoteBody, noteBackground } from './NoteView.js';
 export function Pager({ notes, current, onChange }: { notes: Note[]; current: number; onChange: (i: number) => void }) {
   const strip = useRef<HTMLDivElement>(null);
   const settling = useRef(false);
+  /** The page the user scrolled to: `current` changing to it must not move the strip again. */
+  const scrolledTo = useRef(current);
 
   // Jump to `current` when it's set from outside (the grid), without animating through pages.
   useEffect(() => {
     const el = strip.current;
-    if (!el) return;
+    if (!el || current === scrolledTo.current) return;
+    scrolledTo.current = current;
     const target = current * el.clientWidth;
     if (Math.abs(el.scrollLeft - target) > 2) {
       settling.current = true;
@@ -24,7 +27,10 @@ export function Pager({ notes, current, onChange }: { notes: Note[]; current: nu
     const el = strip.current;
     if (!el || settling.current) return;
     const i = Math.round(el.scrollLeft / el.clientWidth);
-    if (i !== current && i >= 0 && i < notes.length) onChange(i);
+    if (i !== current && i >= 0 && i < notes.length) {
+      scrolledTo.current = i;
+      onChange(i);
+    }
   }
 
   const go = (i: number) => strip.current?.scrollTo({ left: i * strip.current.clientWidth, behavior: 'smooth' });

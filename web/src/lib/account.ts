@@ -17,7 +17,7 @@ import {
   type KeyPair,
 } from '@stickeez/crypto';
 import type { PairingClaimRes, SessionRes } from '@stickeez/shared';
-import { authed, call, clearSession, setSession } from './api.js';
+import { ApiError, authed, call, clearSession, setSession } from './api.js';
 import * as idb from './idb.js';
 import type { Account } from './sync.js';
 import * as webauthn from './webauthn.js';
@@ -133,7 +133,12 @@ export async function unlockWithPasskey(s: SignedIn): Promise<Onboarded | undefi
   const env = await authed<Envelopes>('GET', '/v1/keys/envelopes');
   const e = env.envelopes.find((x) => x.kind === 'passkey_prf' && x.credentialId === s.passkey!.credentialId);
   if (!e || env.epoch === null) return undefined;
-  const ak = await unwrapForPasskey({ userId: s.session.user.id, epoch: env.epoch, credentialId: e.credentialId! }, s.passkey.prf, fromB64u(e.envelope));
+  let ak: Uint8Array;
+  try {
+    ak = await unwrapForPasskey({ userId: s.session.user.id, epoch: env.epoch, credentialId: e.credentialId! }, s.passkey.prf, fromB64u(e.envelope));
+  } catch {
+    return undefined; // the recovery key still works
+  }
   return { account: await saveAccount(s.session, s.device, ak, env.epoch), rawAk: ak };
 }
 
@@ -163,27 +168,63 @@ export async function addPasskey(o: Onboarded): Promise<{ unlocks: boolean }> {
   const { challengeId, options } = await authed<{ challengeId: string; options: never }>('POST', '/v1/auth/passkey/register/options');
   const created = await webauthn.create(options);
   await authed('POST', '/v1/auth/passkey/register/verify', { challengeId, response: created.response });
-  let prf = created.prf;
-  if (!prf && created.prfEnabled) {
-    // Some platforms only return the PRF output on sign-in: ask once more for this passkey.
-    const { options: login } = await call<{ challengeId: string; options: never }>('POST', '/v1/auth/passkey/login/options', {});
-    prf = (await webauthn.get(login, created.credentialId)).prf;
+  // The passkey exists from here on. Unlocking with it is a bonus: if any step of that fails or is
+  // cancelled, say so instead of offering to create it again (the platform would refuse a second).
+  try {
+    let prf = created.prf;
+    if (!prf && created.prfEnabled) {
+      // Some platforms only return the PRF output on sign-in: ask once more for this passkey.
+      const { options: login } = await call<{ challengeId: string; options: never }>('POST', '/v1/auth/passkey/login/options', {});
+      prf = (await webauthn.get(login, created.credentialId)).prf;
+    }
+    if (!prf) return { unlocks: false };
+    const { userId, epoch } = o.account;
+    const envelope = await wrapForPasskey({ userId, epoch, credentialId: created.credentialId }, prf, o.rawAk);
+    await authed('PUT', '/v1/keys/envelopes', { epoch, envelopes: [{ kind: 'passkey_prf', credentialId: created.credentialId, envelope: b64u(envelope) }] });
+    return { unlocks: true };
+  } catch {
+    return { unlocks: false };
   }
-  if (!prf) return { unlocks: false };
-  const { userId, epoch } = o.account;
-  const envelope = await wrapForPasskey({ userId, epoch, credentialId: created.credentialId }, prf, o.rawAk);
-  await authed('PUT', '/v1/keys/envelopes', { epoch, envelopes: [{ kind: 'passkey_prf', credentialId: created.credentialId, envelope: b64u(envelope) }] });
-  return { unlocks: true };
 }
 
 // ---- signing out ----
 
-/** Revokes this device on the server and deletes everything it stored (plan §8.6). */
-export async function signOut(): Promise<void> {
-  await authed('POST', '/v1/auth/logout').catch(() => {});
+/**
+ * Ends this device's session on the server (which revokes the device). With a dead access token
+ * the refresh cookie alone does it. Throws if the server can't be reached, so the phone isn't told
+ * it's off the account when it isn't.
+ */
+export async function endSession(): Promise<void> {
+  try {
+    await authed('POST', '/v1/auth/logout');
+  } catch {
+    try {
+      await call('POST', '/v1/auth/logout', {});
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401)) {
+        throw new Error("Can't reach your server, so this phone is still on your account. Connect and try again.");
+      }
+    }
+  } finally {
+    clearSession();
+  }
+}
+
+/** Deletes everything this app stored on the phone (plan §8.6). Stop syncing first. */
+export async function wipeLocal(): Promise<void> {
   clearSession();
   await idb.wipe();
   if ('caches' in window) for (const k of await caches.keys()) await caches.delete(k);
+}
+
+/** Signs out and deletes local data. `force`: delete even if the server can't be told (revoked). */
+export async function signOut(opts: { force?: boolean } = {}): Promise<void> {
+  try {
+    await endSession();
+  } catch (err) {
+    if (!opts.force) throw err;
+  }
+  await wipeLocal();
 }
 
 /** Signed in again as the same user on a phone that still has the account key: keep everything. */

@@ -174,6 +174,12 @@ approveTag  = HMAC(K_S, utf8("stickeez/v1/pairing-approve") â€– lp(pairingId) â€
 The phone verifies `approveTag` before using `E`, derives `KEK`, and opens the envelope. The
 server never learns `S`, so it can't substitute `P` or `E`.
 
+**Guessing the typed code.** `joinTag` lets whoever relays it test guesses of a typed code's 60-bit
+`S` offline. That is affordable only with a lot of time, so the **Mac** enforces the limits itself
+and never takes them from the server: the pairing ends 10 minutes after it starts (or earlier, if
+the server says so), after 5 wrong codes, and the Mac approves nothing after that. A QR pairing's
+256-bit `S` isn't guessable. Removing the offline test altogether would take a PAKE.
+
 ## 6. What is deliberately not protected
 
 - **Metadata:** the server sees blob sizes (after padding), timing, doc IDs, counts and device

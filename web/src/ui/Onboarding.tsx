@@ -2,12 +2,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   addPasskey,
+  endSession,
   pair,
   rebind,
   signInWithPasskey,
   signInWithPassword,
   unlockWithPasskey,
   unlockWithRecoveryKey,
+  wipeLocal,
   type Onboarded,
   type PairInput,
   type SignedIn,
@@ -23,9 +25,15 @@ type Step =
   | { kind: 'unlock'; signedIn: SignedIn }
   | { kind: 'passkey'; onboarded: Onboarded };
 
-type Props = { signedOut: boolean; existing: Account | undefined; onDone: (o: Onboarded | Account) => void };
+type Props = {
+  signedOut: boolean;
+  existing: Account | undefined;
+  onDone: (o: Onboarded | Account) => void;
+  /** Back to a fresh welcome screen (the phone keeps no account). */
+  onStartOver: () => void;
+};
 
-export function Onboarding({ signedOut, existing, onDone }: Props) {
+export function Onboarding({ signedOut, existing, onDone, onStartOver }: Props) {
   const [step, setStep] = useState<Step>(signedOut ? { kind: 'signin' } : { kind: 'welcome' });
   const back = () => setStep({ kind: 'welcome' });
 
@@ -56,10 +64,31 @@ export function Onboarding({ signedOut, existing, onDone }: Props) {
       )}
       {step.kind === 'pair' && <Pair onBack={back} onPaired={(o) => setStep({ kind: 'passkey', onboarded: o })} />}
       {step.kind === 'signin' && (
-        <SignIn signedOut={signedOut} onBack={signedOut ? undefined : back} onSignedIn={signedIn} />
+        <SignIn
+          signedOut={signedOut}
+          onBack={signedOut ? undefined : back}
+          onSignedIn={signedIn}
+          onPairInstead={
+            signedOut
+              ? async () => {
+                  // Pairing sets the phone up from scratch: the old copy goes first.
+                  await wipeLocal();
+                  onStartOver();
+                }
+              : undefined
+          }
+        />
       )}
       {step.kind === 'unlock' && (
-        <Unlock signedIn={step.signedIn} onUnlocked={(o) => setStep({ kind: 'passkey', onboarded: o })} />
+        <Unlock
+          signedIn={step.signedIn}
+          onUnlocked={(o) => setStep({ kind: 'passkey', onboarded: o })}
+          onOtherWay={async () => {
+            // Don't leave a signed-in device behind that can never unlock.
+            await endSession().catch(() => {});
+            setStep({ kind: 'welcome' });
+          }}
+        />
       )}
       {step.kind === 'passkey' && <PasskeyOffer onboarded={step.onboarded} onDone={() => onDone(step.onboarded)} />}
     </main>
@@ -90,6 +119,9 @@ function Pair({ onBack, onPaired }: { onBack: () => void; onPaired: (o: Onboarde
   const [code, setCode] = useState('');
   const [waiting, setWaiting] = useState(false);
   const { busy, error, run } = useBusy();
+  // After a failed scan, wait for "Scan again": the Mac still shows the same code, and scanning it
+  // straight away would just fail again, over and over.
+  const [scanPaused, setScanPaused] = useState(false);
   const abort = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => abort.current?.abort(), []);
 
@@ -127,7 +159,16 @@ function Pair({ onBack, onPaired }: { onBack: () => void; onPaired: (o: Onboarde
         </button>
       </div>
       {mode === 'scan' ? (
-        <Scanner onCode={(qr) => void start({ qr })} />
+        scanPaused ? (
+          <button onClick={() => setScanPaused(false)}>Scan again</button>
+        ) : (
+          <Scanner
+            onCode={(qr) => {
+              setScanPaused(true);
+              void start({ qr });
+            }}
+          />
+        )
       ) : (
         <form
           onSubmit={(e: FormEvent) => {
@@ -159,7 +200,14 @@ function Pair({ onBack, onPaired }: { onBack: () => void; onPaired: (o: Onboarde
   );
 }
 
-function SignIn({ signedOut, onBack, onSignedIn }: { signedOut: boolean; onBack?: () => void; onSignedIn: (s: SignedIn) => Promise<void> }) {
+type SignInProps = {
+  signedOut: boolean;
+  onBack?: () => void;
+  onSignedIn: (s: SignedIn) => Promise<void>;
+  onPairInstead?: () => Promise<void>;
+};
+
+function SignIn({ signedOut, onBack, onSignedIn, onPairInstead }: SignInProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const { busy, error, run } = useBusy();
@@ -185,6 +233,15 @@ function SignIn({ signedOut, onBack, onSignedIn }: { signedOut: boolean; onBack?
         </button>
       </form>
       {error && <p className="error">{error}</p>}
+      {onPairInstead && (
+        <p className="muted small">
+          No password or passkey at hand?{' '}
+          <button className="link" disabled={busy} onClick={() => run(onPairInstead)}>
+            Pair with your Mac instead
+          </button>{' '}
+          (this phone's copy of your notes is deleted first).
+        </p>
+      )}
       {onBack && (
         <button className="link" onClick={onBack}>
           Back
@@ -194,7 +251,7 @@ function SignIn({ signedOut, onBack, onSignedIn }: { signedOut: boolean; onBack?
   );
 }
 
-function Unlock({ signedIn, onUnlocked }: { signedIn: SignedIn; onUnlocked: (o: Onboarded) => void }) {
+function Unlock({ signedIn, onUnlocked, onOtherWay }: { signedIn: SignedIn; onUnlocked: (o: Onboarded) => void; onOtherWay: () => Promise<void> }) {
   const [key, setKey] = useState('');
   const { busy, error, run } = useBusy();
   return (
@@ -226,7 +283,12 @@ function Unlock({ signedIn, onUnlocked }: { signedIn: SignedIn; onUnlocked: (o: 
         </button>
       </form>
       {error && <p className="error">{error}</p>}
-      <p className="muted small">No recovery key? Sign out in Settings later and pair with your Mac instead.</p>
+      <p className="muted small">
+        No recovery key?{' '}
+        <button className="link" disabled={busy} onClick={() => run(onOtherWay)}>
+          Pair with your Mac instead
+        </button>
+      </p>
     </>
   );
 }
@@ -234,10 +296,16 @@ function Unlock({ signedIn, onUnlocked }: { signedIn: SignedIn; onUnlocked: (o: 
 function PasskeyOffer({ onboarded, onDone }: { onboarded: Onboarded; onDone: () => void }) {
   const { busy, error, run } = useBusy();
   const [result, setResult] = useState<string>();
-  if (!webauthn.supported()) {
+  const [leaving, setLeaving] = useState(false);
+  const finish = () => {
+    if (leaving) return;
+    setLeaving(true);
     onDone();
-    return null;
-  }
+  };
+  useEffect(() => {
+    if (!webauthn.supported()) finish();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!webauthn.supported()) return null;
   return (
     <>
       <h1>Add a passkey?</h1>
@@ -248,7 +316,7 @@ function PasskeyOffer({ onboarded, onDone }: { onboarded: Onboarded; onDone: () 
       {result ? (
         <>
           <p>{result}</p>
-          <button className="primary" onClick={onDone}>
+          <button className="primary" disabled={leaving} onClick={finish}>
             Continue
           </button>
         </>
@@ -270,7 +338,7 @@ function PasskeyOffer({ onboarded, onDone }: { onboarded: Onboarded; onDone: () 
           >
             Create a passkey
           </button>
-          <button disabled={busy} onClick={onDone}>
+          <button disabled={busy || leaving} onClick={finish}>
             Not now
           </button>
         </>
