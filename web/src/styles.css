@@ -231,6 +231,14 @@ textarea {
   gap: 0.25rem;
   padding: calc(var(--safe-top) + 0.25rem) 0.5rem 0.25rem;
 }
+/* iOS 26 frosts whatever sits under the status bar, unless it's a pinned header with a solid
+   background: then it extends that color instead. */
+.bar:not(.plain) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+}
 .bar.plain {
   padding: 0;
 }

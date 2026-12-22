@@ -192,7 +192,10 @@ async function main() {
     await shot(a, '3-pager');
     await a.getByRole('button', { name: 'Show all notes' }).click();
     await shot(a, '4-grid');
-    await a.getByRole('button', { name: 'Show pages' }).click();
+    await a.locator('.tile').nth(1).click();
+    const page = await a.locator('.strip').evaluate((el) => Math.round(el.scrollLeft / el.clientWidth));
+    if (page !== 1) fail(`opening the second note from the grid showed page ${page + 1}`);
+    ok('a note opened from the grid shows that note');
 
     console.log('== 2. reload without pairing again, and live edits');
     await a.reload();

@@ -1,17 +1,19 @@
 // One full-width page per note, swiped horizontally with scroll-snap (plan §5.2). Only the current
 // page and its neighbours render their text.
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { Note } from '../lib/notes.js';
 import { NoteBody, noteBackground } from './NoteView.js';
 
 export function Pager({ notes, current, onChange }: { notes: Note[]; current: number; onChange: (i: number) => void }) {
   const strip = useRef<HTMLDivElement>(null);
   const settling = useRef(false);
-  /** The page the user scrolled to: `current` changing to it must not move the strip again. */
-  const scrolledTo = useRef(current);
+  /** The page the user scrolled to: `current` changing to it must not move the strip again. None
+   * yet, so the first render (opening a note from the grid) scrolls to `current`. */
+  const scrolledTo = useRef(-1);
 
-  // Jump to `current` when it's set from outside (the grid), without animating through pages.
-  useEffect(() => {
+  // Jump to `current` when it's set from outside (the grid), without animating through pages, and
+  // before the first paint so the first note never flashes.
+  useLayoutEffect(() => {
     const el = strip.current;
     if (!el || current === scrolledTo.current) return;
     scrolledTo.current = current;
