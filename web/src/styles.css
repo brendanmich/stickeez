@@ -370,6 +370,10 @@ textarea {
 .strip.editing {
   overflow-x: hidden;
 }
+/* Room to scroll the last lines up above the keyboard and toolbar. */
+.strip.editing .page-note {
+  padding-bottom: 60vh;
+}
 .note-editor .ProseMirror {
   min-height: 60vh;
   outline: none;
@@ -392,6 +396,8 @@ textarea {
   padding: 0.4rem calc(var(--safe-right) + 0.75rem) 0.4rem calc(var(--safe-left) + 0.75rem);
   background: var(--surface);
   border-top: 1px solid var(--line);
+  /* It sits inside the note page: not the note's text color, the app's. */
+  color: var(--text);
 }
 .toolbar button {
   width: 2.75rem;

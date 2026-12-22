@@ -63,6 +63,7 @@ export function NoteEditor({ sync, note, onEditing, onPrev, onNext }: Props) {
           if (heads) seen.current = heads;
         }
         setTick((t) => t + 1);
+        if (tr.docChanged || tr.selectionSet) requestAnimationFrame(() => reveal(v));
       },
       handleDOMEvents: {
         focus: () => {
@@ -110,6 +111,21 @@ export function NoteEditor({ sync, note, onEditing, onPrev, onNext }: Props) {
   );
 }
 
+/**
+ * Keeps the cursor above the toolbar. iOS scrolls it to just above the keyboard, which the toolbar
+ * covers, and ProseMirror's own scrolling doesn't know about the keyboard at all.
+ */
+function reveal(view: EditorView) {
+  if (!view.hasFocus()) return;
+  const page = view.dom.closest('.page-note');
+  const vv = window.visualViewport;
+  if (!page) return;
+  const caret = view.coordsAtPos(view.state.selection.head);
+  const toolbar = document.querySelector('.toolbar')?.getBoundingClientRect().top;
+  const limit = (toolbar ?? (vv ? vv.offsetTop + vv.height : window.innerHeight)) - 12;
+  if (caret.bottom > limit) page.scrollTop += caret.bottom - limit;
+}
+
 function isActive(state: EditorState, type: MarkType): boolean {
   const { from, to, empty, $from } = state.selection;
   if (empty) return !!type.isInSet(state.storedMarks ?? $from.marks());
@@ -125,7 +141,11 @@ function Toolbar({ view, onPrev, onNext }: { view: EditorView; onPrev: (() => vo
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
-    const place = () => setBottom(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+    const place = () => {
+      setBottom(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+      // The keyboard just came up (or moved): it may cover the cursor.
+      requestAnimationFrame(() => reveal(view));
+    };
     place();
     vv.addEventListener('resize', place);
     vv.addEventListener('scroll', place);
