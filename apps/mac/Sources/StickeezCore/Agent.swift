@@ -157,7 +157,15 @@ public actor Agent {
         waitingWrites = r.waiting
         if r.needsScan { rescanRequested = true }
         if r.deferred > 0 { retryWrites(after: 2) }
+        // Check that Stickies saved what was typed in, or plan it again (SyncEngine.unconfirmedTimeout).
+        else if r.unconfirmed > 0 { retryWrites(after: 35) }
         if r.waiting > 0 { watchForIdle() }
+    }
+
+    /// Whether a scan now would get as far as writing into Stickies.
+    private var canWriteNow: Bool {
+        if let pausedUntil, pausedUntil > Date() { return false }
+        return permissions?.stickiesData == .ok && !waitingForIndex
     }
 
     private func retryWrites(after seconds: Double) {
@@ -188,7 +196,7 @@ public actor Agent {
     /// Whether to keep watching.
     private func idleCheck() async -> Bool {
         guard waitingWrites > 0 else { return false }
-        if StickiesAccessibility.secondsSinceInput >= Self.idleBeforeCycle, !WriteBack.isDryRun(paths) {
+        if canWriteNow, StickiesAccessibility.secondsSinceInput >= Self.idleBeforeCycle, !WriteBack.isDryRun(paths) {
             await applyWaitingNow()
         }
         return waitingWrites > 0
@@ -200,14 +208,16 @@ public actor Agent {
     /// §4.4 B). Quitting saves Stickies' own unsaved changes first; the scan merges them before
     /// anything is written. If Stickies doesn't quit within a few seconds, nothing is written.
     public func applyWaitingNow() async {
-        guard !cycling, waitingWrites > 0 else { return }
+        guard !cycling, waitingWrites > 0, canWriteNow else { return }
         cycling = true
         defer { cycling = false }
         let app = writeBack.app
         let wasRunning = app.isRunning
         if wasRunning {
-            guard await app.quit(timeout: 3) else {
+            guard await app.quit(timeout: 10) else {
                 writeBack.log("Stickies didn't quit; nothing written")
+                // It may still quit after all: never leave the user without their notes on screen.
+                if !app.isRunning { await app.launchInBackground() }
                 return
             }
         }

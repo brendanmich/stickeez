@@ -35,6 +35,18 @@ struct NoteRecord: Codable, Equatable {
     var fileBase: FileBase?
     /// The note's window frame from `.SavedStickiesState`, to find its window for Accessibility edits.
     var window: String?
+    /// The doc has formatting the file doesn't, though they agree at `bridgeHeads`: a text-only
+    /// Accessibility write couldn't carry it. It waits for Stickies to close.
+    var formattingPending: Bool?
+    /// An Accessibility write Stickies hasn't saved yet, with what to go back to if it never does.
+    var unconfirmed: Unconfirmed?
+
+    struct Unconfirmed: Codable, Equatable {
+        var bridgeHeads: Data
+        var fileBase: FileBase?
+        var formattingPending: Bool?
+        var at: Date
+    }
 }
 
 /// A note whose doc has moved past what its Stickies file holds (plan §4.4): edits from another
@@ -167,6 +179,19 @@ public actor SyncEngine {
             if var rec = state.notes[snap.uuid], let doc = try doc(rec.docId) {
                 if rec.snapshotHash == hash && rec.deletedAt == nil { summary.unchanged += 1; continue }
                 let content = NoteMapper.content(from: snap.text)
+                // Stickies saved: an Accessibility write is in the file now, or was undone there.
+                rec.unconfirmed = nil
+                // The file already holds the doc's text: a write into Stickies reached it (its state
+                // may not have been saved, if the agent stopped right after). Not a Mac edit.
+                let docNow = doc.heads()
+                if docNow != rec.bridgeHeads.heads(), rec.deletedAt == nil {
+                    let docContent = try NoteDoc.content(doc)
+                    if docContent.text.unicodeScalars.elementsEqual(content.text.unicodeScalars) {
+                        rec.bridgeHeads = docNow.raw()
+                        rec.fileBase = FileBase(content: content)
+                        rec.formattingPending = !docContent.sameFormatting(as: content)
+                    }
+                }
                 let heads = rec.bridgeHeads.heads() ?? []
                 let newHeads = try Bridge.applyFromStickies(doc: doc, bridgeHeads: heads, base: rec.fileBase, content: content, meta: meta, deviceId: deviceId, now: now)
                 if newHeads != heads { put(rec.docId, doc) }
@@ -232,16 +257,35 @@ public actor SyncEngine {
 
     // MARK: Docs → Stickies
 
+    /// An Accessibility write Stickies hasn't saved after this long never will be (it saves within
+    /// a few seconds, ADR 0002 finding 2): it's planned again.
+    static let unconfirmedTimeout: TimeInterval = 30
+
+    /// Accessibility writes Stickies hasn't saved yet.
+    public var unconfirmedWrites: Int { state.notes.values.filter { $0.unconfirmed != nil }.count }
+
     /// Notes whose doc has edits their Stickies file doesn't (plan §4.4), in no particular order.
-    public func pendingWrites() throws -> [WritePlan] {
+    public func pendingWrites(now: Date = Date()) throws -> [WritePlan] {
         var out: [WritePlan] = []
-        for (uuid, rec) in state.notes where rec.deletedAt == nil {
+        for (uuid, var rec) in state.notes where rec.deletedAt == nil {
             guard let doc = try doc(rec.docId) else { continue }
+            if let u = rec.unconfirmed {
+                // Typed in, but Stickies hasn't saved it: wait, or, long after, take it as never written.
+                guard now.timeIntervalSince(u.at) > Self.unconfirmedTimeout else { continue }
+                rec.bridgeHeads = u.bridgeHeads
+                rec.fileBase = u.fileBase
+                rec.formattingPending = u.formattingPending
+                rec.unconfirmed = nil
+                state.notes[uuid] = rec
+            }
             let heads = doc.heads()
-            if heads == rec.bridgeHeads.heads() && rec.fileBase != nil { continue }
+            if heads == rec.bridgeHeads.heads() && rec.fileBase != nil && rec.formattingPending != true { continue }
             let target = try NoteDoc.content(doc)
             let base = try rec.fileBase ?? FileBase(content: NoteDoc.content(doc.forkAt(heads: rec.bridgeHeads.heads() ?? [])))
-            if target.sameContent(as: base.content) { continue }
+            if target.sameContent(as: base.content) {
+                if rec.formattingPending == true { state.notes[uuid]?.formattingPending = nil }
+                continue
+            }
             out.append(WritePlan(
                 uuid: uuid, docId: rec.docId, heads: heads.raw(), target: target, base: base, snapshotHash: rec.snapshotHash,
                 window: rec.window, textChanged: !target.text.unicodeScalars.elementsEqual(base.content.text.unicodeScalars)))
@@ -254,9 +298,16 @@ public actor SyncEngine {
     /// direct write); after an Accessibility edit it comes with Stickies' next save instead.
     public func wrote(_ plan: WritePlan, base: FileBase, snapshotHash: String?) {
         guard var rec = state.notes[plan.uuid], rec.docId == plan.docId else { return }
+        if let snapshotHash {
+            rec.snapshotHash = snapshotHash
+            rec.unconfirmed = nil
+        } else {
+            rec.unconfirmed = rec.unconfirmed ?? .init(bridgeHeads: rec.bridgeHeads, fileBase: rec.fileBase, formattingPending: rec.formattingPending, at: Date())
+        }
         rec.bridgeHeads = plan.heads
         rec.fileBase = base
-        if let snapshotHash { rec.snapshotHash = snapshotHash }
+        // A file write carried all it could. Text typed in through Accessibility didn't carry its formatting.
+        rec.formattingPending = snapshotHash == nil && !plan.target.sameFormatting(as: base.content) ? true : nil
         state.notes[plan.uuid] = rec
     }
 

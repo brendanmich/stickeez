@@ -1,6 +1,6 @@
 // The notes (plan §5.2): a pager with one page per note in the Mac's order, an overview grid, and
-// settings. Read-only in Phase 3.
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+// settings. The open note is edited in place (Phase 4).
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { signOut } from '../lib/account.js';
 import { authed } from '../lib/api.js';
 import { notesFrom, title, type Note } from '../lib/notes.js';
@@ -24,12 +24,15 @@ export function Main({ sync, onSignedOut, onSessionEnded }: Props) {
   const version = useSyncExternalStore(sync.subscribe, () => sync.version);
   const notes = useMemo(() => notesFrom(sync.docs.get(sync.indexId), sync.docs), [sync, version]);
   const [view, setView] = useState<View>('pager');
-  const [current, setCurrent] = useState(0);
+  // The open note, by id: when the Mac adds, removes or reorders notes, the same note stays open
+  // (and keeps its editor). If it's gone, the one now in its place opens.
+  const [currentId, setCurrentId] = useState<string | undefined>();
+  const lastIndex = useRef(0);
+  let current = notes.findIndex((n) => n.noteId === currentId);
+  if (current < 0) current = Math.max(0, Math.min(lastIndex.current, notes.length - 1));
+  lastIndex.current = current;
+  const setCurrent = (i: number) => setCurrentId(notes[i]?.noteId);
   const devices = useDevices(sync.status);
-
-  useEffect(() => {
-    if (current >= notes.length && notes.length) setCurrent(notes.length - 1);
-  }, [notes.length, current]);
 
   useEffect(() => {
     if (sync.status !== 'signedOut') return;

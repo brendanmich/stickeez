@@ -145,4 +145,84 @@ func phoneEdit(_ account: Account, _ engine: SyncEngine, _ uuid: String, seq: In
         #expect(log.contains("dry run: would write A"))
         #expect(!log.contains("one two"))
     }
+
+    /// What an Accessibility write records (the tests can't type into a real Stickies).
+    func typedIn(_ engine: SyncEngine, _ plan: WritePlan) async {
+        await engine.wrote(plan, base: plan.base.afterTextEdit(to: plan.target.text), snapshotHash: nil)
+    }
+
+    @Test func aTypedEditStickiesNeverSavedIsPlannedAgainNotDeleted() async throws {
+        let folder = try StickiesFolder()
+        let (engine, _, _) = try await setUp(folder, ["A": "Buy milk\nCall mom"])
+        _ = try await engine.apply(try await phoneEdit(account, engine, "A", seq: 1) { doc, obj in
+            try lineAwareUpdate(doc, obj, to: "Buy milk\nBuy eggs\nCall mom")
+        })
+        await typedIn(engine, try await engine.pendingWrites()[0])
+        #expect(try await engine.pendingWrites().isEmpty) // waiting for Stickies to save it
+
+        // Stickies quit without saving. Long after, the edit is planned again, from the old file.
+        let again = try await engine.pendingWrites(now: Date().addingTimeInterval(60))
+        #expect(again.count == 1 && again[0].base.content.text == "Buy milk\nCall mom")
+
+        // And a later Mac edit never deletes the phone's line.
+        try folder.put("A", "Buy milk\nCall mom today")
+        _ = try await engine.ingest(try folder.reader.scan().notes)
+        #expect(try await engine.noteText(uuid: "A") == "Buy milk\nBuy eggs\nCall mom today")
+    }
+
+    @Test func aTypedEditStickiesSavedIsNotReadBackAsAMacEdit() async throws {
+        let folder = try StickiesFolder()
+        let (engine, _, _) = try await setUp(folder, ["A": "one"])
+        _ = try await engine.apply(try await phoneEdit(account, engine, "A", seq: 1) { doc, obj in
+            try lineAwareUpdate(doc, obj, to: "one two")
+        })
+        await typedIn(engine, try await engine.pendingWrites()[0])
+        try folder.put("A", "one two") // Stickies saves it
+        #expect(try await engine.ingest(try folder.reader.scan().notes).updated == 0)
+        #expect(try await engine.noteText(uuid: "A") == "one two")
+        #expect(try await engine.pendingWrites(now: Date().addingTimeInterval(60)).isEmpty)
+    }
+
+    @Test func formattingATypedEditCouldNotCarryStillWaitsForStickiesToClose() async throws {
+        let folder = try StickiesFolder()
+        let (engine, writeBack, _) = try await setUp(folder, ["A": "one"])
+        _ = try await engine.apply(try await phoneEdit(account, engine, "A", seq: 1) { doc, obj in
+            try doc.spliceText(obj: obj, start: 3, delete: 0, value: " two")
+            try doc.mark(obj: obj, start: 4, end: 7, expand: .after, name: "bold", value: .Boolean(true))
+        })
+        await typedIn(engine, try await engine.pendingWrites()[0])
+        try folder.put("A", "one two") // Stickies saves the text, without the bold
+        _ = try await engine.ingest(try folder.reader.scan().notes)
+
+        let plans = try await engine.pendingWrites()
+        #expect(plans.count == 1 && !plans[0].textChanged)
+        #expect(try await writeBack.run(engine: engine).written == 1)
+        #expect(NoteMapper.content(from: try folder.text("A")).marks.contains(RichMark(start: 4, end: 7, name: "bold", value: .bool(true))))
+        #expect(try await engine.pendingWrites().isEmpty)
+    }
+
+    /// The agent stopped after writing the file but before saving its state.
+    @Test func aWrittenFileIsNotReadBackAsAMacEditAfterACrash() async throws {
+        let folder = try StickiesFolder()
+        let (engine, _, _) = try await setUp(folder, ["A": "Buy milk"])
+        _ = try await engine.apply(try await phoneEdit(account, engine, "A", seq: 1) { doc, obj in
+            try lineAwareUpdate(doc, obj, to: "Buy milk\nBuy eggs")
+        })
+        try folder.put("A", "Buy milk\nBuy eggs") // written, state not recorded
+        _ = try await engine.ingest(try folder.reader.scan().notes)
+        #expect(try await engine.noteText(uuid: "A") == "Buy milk\nBuy eggs")
+    }
+
+    @Test func aNoteWithAttachmentsNeverWaits() async throws {
+        let folder = try StickiesFolder()
+        let (engine, writeBack, _) = try await setUp(folder, ["A": "one"])
+        FileManager.default.createFile(atPath: folder.dir.appendingPathComponent("A.rtfd/photo.png").path, contents: Data([0]))
+        _ = try await engine.apply(try await phoneEdit(account, engine, "A", seq: 1) { doc, obj in
+            try doc.mark(obj: obj, start: 0, end: 3, expand: .after, name: "bold", value: .Boolean(true))
+        })
+        await folder.app.launchInBackground()
+        let r = try await writeBack.run(engine: engine)
+        #expect(r.waiting == 0 && r.failed == 1)
+        _ = await folder.app.quit(timeout: 1)
+    }
 }

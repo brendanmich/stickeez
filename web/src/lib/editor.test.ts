@@ -44,4 +44,15 @@ describe('the editor model', () => {
     doc = A.change(doc, (d: any) => applyContent(d, note('hello')));
     expect(contentOf(doc).marks).toEqual([]);
   });
+
+  it("keeps edits from elsewhere the editor hasn't shown yet", () => {
+    const doc = A.change(A.init<any>(), (d: any) => {
+      d.text = 'Buy milk';
+    });
+    const shown = A.getHeads(doc);
+    const mac = A.change(doc, (d: any) => A.splice(d, ['text'], 8, 0, ' and eggs'));
+    // The editor still shows 'Buy milk' when the user types '!' at the start.
+    const { newDoc } = A.changeAt(mac, shown, (d: any) => applyContent(d, note('!Buy milk')));
+    expect(contentOf(newDoc).text).toBe('!Buy milk and eggs');
+  });
 });

@@ -8,6 +8,7 @@ import type { MarkType } from 'prosemirror-model';
 import { EditorState, type Transaction } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { A } from '../lib/automerge.js';
 import { applyContent, contentOf, diffRange, fromDoc, sameContent, schema, toDoc } from '../lib/editor.js';
 import type { Note } from '../lib/notes.js';
 import type { Sync } from '../lib/sync.js';
@@ -32,6 +33,8 @@ type Props = {
 export function NoteEditor({ sync, note, onEditing, onPrev, onNext }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | undefined>(undefined);
+  /** The doc version the editor shows: local edits are made on it, so they merge with newer ones. */
+  const seen = useRef<A.Heads>([]);
   const [focused, setFocused] = useState(false);
   const [, setTick] = useState(0); // re-render the toolbar's active marks
   const version = useSyncExternalStore(sync.subscribe, () => sync.version);
@@ -40,6 +43,7 @@ export function NoteEditor({ sync, note, onEditing, onPrev, onNext }: Props) {
   useEffect(() => {
     const doc = sync.docs.get(docId);
     if (!host.current || !doc) return;
+    seen.current = A.getHeads(doc);
     const v = new EditorView(host.current, {
       state: EditorState.create({
         doc: toDoc(contentOf(doc)),
@@ -55,7 +59,8 @@ export function NoteEditor({ sync, note, onEditing, onPrev, onNext }: Props) {
         v.updateState(next);
         if (tr.docChanged && !tr.getMeta('remote')) {
           const want = fromDoc(next.doc);
-          sync.edit(docId, (d) => applyContent(d, want));
+          const heads = sync.edit(docId, (d) => applyContent(d, want), seen.current);
+          if (heads) seen.current = heads;
         }
         setTick((t) => t + 1);
       },
@@ -86,12 +91,11 @@ export function NoteEditor({ sync, note, onEditing, onPrev, onNext }: Props) {
     const doc = sync.docs.get(docId);
     if (!v || !doc) return;
     const content = contentOf(doc);
-    if (sameContent(content, fromDoc(v.state.doc))) return;
-    const next = toDoc(content);
-    const range = diffRange(v.state.doc, next);
+    const range = sameContent(content, fromDoc(v.state.doc)) ? undefined : diffRange(v.state.doc, toDoc(content));
+    seen.current = A.getHeads(doc);
     if (!range) return;
     const [start, endA, endB] = range;
-    v.dispatch(v.state.tr.replace(start, endA, next.slice(start, endB)).setMeta('remote', true).setMeta('addToHistory', false));
+    v.dispatch(v.state.tr.replace(start, endA, toDoc(content).slice(start, endB)).setMeta('remote', true).setMeta('addToHistory', false));
   }, [sync, docId, version]);
 
   return (

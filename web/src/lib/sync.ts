@@ -23,7 +23,7 @@ export type Account = {
 
 export type Status = 'connecting' | 'catchingUp' | 'live' | 'offline' | 'signedOut';
 
-type OutboxItem = { clientId: string; docId: string; kind: 'changes'; epoch: number; ciphertext: string };
+type OutboxItem = { clientId: string; docId: string; kind: 'changes' | 'snapshot'; epoch: number; ciphertext: string };
 type SyncState = {
   logId?: string;
   cursor: number;
@@ -92,21 +92,33 @@ export class Sync {
   }
 
   /**
-   * A local edit (plan §5.3): applies `fn` to doc `docId` now, and sends the change shortly. The
-   * doc is saved on this phone with the send, and the change survives the app being closed.
+   * A local edit (plan §5.3): applies `fn` to doc `docId`, saves it on this phone at once, and
+   * sends the change shortly. With `at`, the change is made on the doc as it was at those heads
+   * (what the editor shows), so it merges with changes from elsewhere that arrived since instead of
+   * overwriting them. Returns the heads of the doc as `fn` left it (`at` plus the change).
    */
-  edit(docId: string, fn: (d: any) => void): void {
+  edit(docId: string, fn: (d: any) => void, at?: A.Heads): A.Heads | undefined {
     const doc = this.docs.get(docId);
-    if (!doc || this.stopped) return;
+    if (!doc || this.stopped) return undefined;
     const before = A.getHeads(doc);
-    const next = A.change(doc, fn);
-    if (A.getHeads(next).join() === before.join()) return;
+    let next: A.Doc<any>, heads: A.Heads;
+    if (at) {
+      const r = A.changeAt(doc, at, fn);
+      next = r.newDoc;
+      heads = r.newHeads ?? at;
+    } else {
+      next = A.change(doc, fn);
+      heads = A.getHeads(next);
+    }
+    if (A.getHeads(next).join() === before.join()) return heads;
     this.state.unsent ??= {};
     this.state.unsent[docId] ??= before;
     this.docs.set(docId, next);
     this.dirty.add(docId);
     this.changed();
+    this.queue = this.queue.then(() => this.persist()).catch(() => {});
     this.scheduleSend(SEND_DELAY);
+    return heads;
   }
 
   private scheduleSend(delay: number) {
@@ -119,13 +131,18 @@ export class Sync {
   /** Queues every doc's unsent edits as encrypted blobs, and sends them if connected. */
   private async sendEdits(): Promise<void> {
     if (this.stopped) return;
-    const unsent = this.state.unsent ?? {};
-    const first = this.outbox.length;
-    for (const [docId, heads] of Object.entries(unsent)) {
+    if (!Object.keys(this.state.unsent ?? {}).length) return;
+    // The docs (and `unsent`) are stored before any blob is: the outbox never holds a change this
+    // phone's own copy lacks. A crash in between only sends a change twice, which merges away.
+    await this.persist();
+    // Taken before the first await below: an edit made meanwhile starts a new entry.
+    const batches = Object.entries(this.state.unsent ?? {}).flatMap(([docId, heads]) => {
       const doc = this.docs.get(docId);
-      if (doc) await this.enqueue(docId, A.saveSince(doc, heads));
-    }
+      return doc ? [[docId, A.saveSince(doc, heads)] as const] : [];
+    });
     this.state.unsent = {};
+    const first = this.outbox.length;
+    for (const [docId, changes] of batches) await this.enqueue(docId, changes);
     await this.persist();
     if (this.status === 'live') for (const o of this.outbox.slice(first)) this.send({ type: 'push', ...o });
   }
@@ -144,6 +161,8 @@ export class Sync {
 
   /** Stops syncing; resolves once nothing more will be written (sign-out wipes right after). */
   async stop(): Promise<void> {
+    // Edits not yet stored are kept (and sent after the next sign-in), not dropped.
+    if (!this.stopped && this.dirty.size) this.queue = this.queue.then(() => this.persist()).catch(() => {});
     this.stopped = true;
     this.generation++;
     clearTimeout(this.reconnectTimer);
@@ -262,8 +281,14 @@ export class Sync {
           return this.setStatus('signedOut', 'Signed in as a different device');
         }
         // A different log, or one that ends before our cursor: the server lost or restored data.
-        // Read everything again; what's here merges with it, and edits not yet sent still go.
-        if (this.state.logId && (this.state.logId !== msg.logId || msg.headSeq < this.state.cursor)) this.state.cursor = 0;
+        // Read everything again, and send everything here (plan §7.3), as the Mac does: changes
+        // the restored log lost, and later ones that depend on them, still reach every device.
+        if (this.state.logId && (this.state.logId !== msg.logId || msg.headSeq < this.state.cursor)) {
+          this.state.cursor = 0;
+          this.outbox = this.outbox.filter((o) => !this.docs.has(o.docId));
+          for (const [docId, doc] of this.docs) await this.enqueue(docId, A.save(doc), 'snapshot');
+          this.state.unsent = {}; // the snapshots carry them
+        }
         this.state.logId = msg.logId;
         await this.persist();
         this.send({ type: 'pull', after: this.state.cursor });
@@ -323,9 +348,10 @@ export class Sync {
   /** Docs first, then the cursor: after a crash the cursor can only lag, which re-pulls harmlessly. */
   private async persist(): Promise<void> {
     if (this.stopped) return;
-    const ids = [...this.dirty];
-    await idb.putMany('docs', ids.map((id) => [id, A.save(this.docs.get(id)!)]));
-    for (const id of ids) this.dirty.delete(id); // only once they're written
+    const saved = [...this.dirty].map((id) => [id, this.docs.get(id)!] as const);
+    await idb.putMany('docs', saved.map(([id, d]) => [id, A.save(d)]));
+    // Only once they're written, and only if not edited meanwhile (edit() doesn't wait for the queue).
+    for (const [id, d] of saved) if (this.docs.get(id) === d) this.dirty.delete(id);
     await idb.put('kv', 'sync', this.state);
   }
 
@@ -351,11 +377,11 @@ export class Sync {
     await this.persist();
   }
 
-  private async enqueue(docId: string, changes: Uint8Array): Promise<void> {
+  private async enqueue(docId: string, bytes: Uint8Array, kind: OutboxItem['kind'] = 'changes'): Promise<void> {
     if (this.stopped) return;
     const { ak, userId, epoch } = this.account;
-    const ct = await encryptBlob({ ak, userId, docId, epoch, kind: 'changes' }, changes);
-    this.outbox.push({ clientId: b64u(crypto.getRandomValues(new Uint8Array(9))), docId, kind: 'changes', epoch, ciphertext: b64u(ct) });
+    const ct = await encryptBlob({ ak, userId, docId, epoch, kind }, bytes);
+    this.outbox.push({ clientId: b64u(crypto.getRandomValues(new Uint8Array(9))), docId, kind, epoch, ciphertext: b64u(ct) });
     await idb.put('kv', 'outbox', this.outbox);
   }
 

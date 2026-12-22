@@ -46,21 +46,43 @@ public struct StickiesAccessibility: Sendable {
         let selection = focused ? selectedRange(area) : nil
 
         let u16 = StickiesPatch.utf16Offsets(current)
+        let scalars = Array(current.unicodeScalars)
         let edits = lineAwareEdits(from: current, to: target)
+        // Last to first, so each edit's offsets still hold when it's made.
+        var applied: [TextEdit] = []
         for e in edits.reversed() {
-            var insert = String.UnicodeScalarView()
-            insert.append(contentsOf: e.insert)
-            var range = CFRange(location: u16[e.start], length: u16[e.start + e.delete] - u16[e.start])
-            guard AXUIElementSetAttributeValue(area, kAXSelectedTextRangeAttribute as CFString, AXValueCreate(.cfRange, &range)!) == .success,
-                  AXUIElementSetAttributeValue(area, kAXSelectedTextAttribute as CFString, String(insert) as CFString) == .success
-            else { return .failed("edit refused") }
+            guard replace(area, from: u16[e.start], length: u16[e.start + e.delete] - u16[e.start], with: string(e.insert)) else {
+                // Never leave half the edit in Stickies: its next save would read as the user's own
+                // edit, made before the rest. Undo the applied ones, lowest (last applied) first.
+                for a in applied.reversed() {
+                    let typed = a.insert.reduce(0) { $0 + $1.utf16.count }
+                    guard replace(area, from: u16[a.start], length: typed, with: string(scalars[a.start ..< a.start + a.delete])) else {
+                        return .failed("edit refused, and couldn't undo it")
+                    }
+                }
+                return .failed("edit refused")
+            }
+            applied.append(e)
         }
         if var sel = selection {
             sel.location = mapLocation(sel.location, edits, u16)
             _ = AXUIElementSetAttributeValue(area, kAXSelectedTextRangeAttribute as CFString, AXValueCreate(.cfRange, &sel)!)
         }
-        guard (attr(area, kAXValueAttribute) as? String) == target else { return .failed("text differs after the edit") }
+        // Every edit went in. If the text differs now, the user typed meanwhile: Stickies holds
+        // `target` plus that, and the next save brings in just their typing.
         return .written
+    }
+
+    private func replace(_ area: AXUIElement, from location: Int, length: Int, with text: String) -> Bool {
+        var range = CFRange(location: location, length: length)
+        return AXUIElementSetAttributeValue(area, kAXSelectedTextRangeAttribute as CFString, AXValueCreate(.cfRange, &range)!) == .success
+            && AXUIElementSetAttributeValue(area, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+    }
+
+    private func string<S: Sequence>(_ s: S) -> String where S.Element == Unicode.Scalar {
+        var v = String.UnicodeScalarView()
+        v.append(contentsOf: s)
+        return String(v)
     }
 
     /// The window whose frame matches the state file's (ADR 0002, finding 5), or else the only

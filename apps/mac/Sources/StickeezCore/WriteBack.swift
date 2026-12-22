@@ -13,6 +13,8 @@ public struct WriteBack: Sendable {
         /// unsaved changes).
         public var deferred = 0
         public var failed = 0
+        /// Typed into Stickies, which hasn't saved it yet.
+        public var unconfirmed = 0
         /// A file changed since the last scan: scan before writing it.
         public var needsScan = false
     }
@@ -51,6 +53,7 @@ public struct WriteBack: Sendable {
             }
         }
         try await engine.save()
+        result.unconfirmed = await engine.unconfirmedWrites
         return result
     }
 
@@ -66,6 +69,8 @@ public struct WriteBack: Sendable {
             try files.write(uuid: plan.uuid, patched, documentAttributes: current.documentAttributes)
             let back = try reader.read(uuid: plan.uuid)
             await engine.wrote(plan, base: FileBase(content: NoteMapper.content(from: back.text)), snapshotHash: back.contentHash)
+            // Right away: if the agent stopped before saving, the file would read as a Mac edit.
+            try? await engine.save()
             result.written += 1
             log("wrote \(short(plan.uuid)) to its file")
         } catch WriteError.stickiesRunning {
@@ -80,7 +85,7 @@ public struct WriteBack: Sendable {
     }
 
     private func writeWhileRunning(_ plan: WritePlan, engine: SyncEngine, into result: inout Result) async {
-        guard plan.textChanged, app.isReal else { result.waiting += 1; return }
+        guard plan.textChanged, app.isReal else { waitForClose(plan, into: &result); return }
         let outcome = StickiesAccessibility().replaceText(
             uuid: plan.uuid, frame: plan.window, current: plan.base.content.text, target: plan.target.text)
         switch outcome {
@@ -88,13 +93,25 @@ public struct WriteBack: Sendable {
             // Stickies saves it shortly; that save comes back through the bridge as no change.
             let expected = plan.base.afterTextEdit(to: plan.target.text)
             await engine.wrote(plan, base: expected, snapshotHash: nil)
+            try? await engine.save()
             result.written += 1
             log("typed into \(short(plan.uuid)) in Stickies")
         case let .deferred(why):
-            if why == "no Accessibility permission" || why == "window not found" { result.waiting += 1 } else { result.deferred += 1 }
+            if why == "no Accessibility permission" || why == "window not found" { waitForClose(plan, into: &result) } else { result.deferred += 1 }
         case let .failed(why):
             result.failed += 1
             log("couldn't type into \(short(plan.uuid)): \(why)")
+        }
+    }
+
+    /// The edit can only be written with Stickies closed. Unless it never can be: a note with
+    /// attachments isn't written at all, so nothing should wait (or quit Stickies) for it.
+    private func waitForClose(_ plan: WritePlan, into result: inout Result) {
+        if files.hasAttachments(uuid: plan.uuid) {
+            result.failed += 1
+            log("skipped \(short(plan.uuid)): it has attachments")
+        } else {
+            result.waiting += 1
         }
     }
 

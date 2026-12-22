@@ -114,11 +114,20 @@ public struct StickiesFileWriter: Sendable {
 
     /// Replaces note `uuid` with `text`, atomically. Refuses if Stickies is running, checked
     /// immediately before the file is swapped in.
+    /// Whether note `uuid` holds images or other attachments: it can't be written, ever.
+    public func hasAttachments(uuid: String) -> Bool {
+        (try? hasAttachments(directory.appendingPathComponent("\(uuid).rtfd"))) ?? false
+    }
+
+    private func hasAttachments(_ rtfd: URL) throws -> Bool {
+        try FileManager.default.contentsOfDirectory(atPath: rtfd.path).contains { $0 != "TXT.rtf" }
+    }
+
     public func write(uuid: String, _ text: NSAttributedString, documentAttributes: [NSAttributedString.DocumentAttributeKey: Any] = [:]) throws {
         let fm = FileManager.default
         let dest = directory.appendingPathComponent("\(uuid).rtfd")
         guard fm.fileExists(atPath: dest.path) else { throw WriteError.missing }
-        if try fm.contentsOfDirectory(atPath: dest.path).contains(where: { $0 != "TXT.rtf" }) { throw WriteError.hasAttachments }
+        if try hasAttachments(dest) { throw WriteError.hasAttachments }
         guard !app.isRunning else { throw WriteError.stickiesRunning }
 
         var attrs = documentAttributes
