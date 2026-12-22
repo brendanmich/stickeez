@@ -170,3 +170,99 @@ func text(_ doc: Document) -> String { (try? NoteDoc.content(doc).text) ?? "<unr
         #expect(try reader.read(uuid: uuid).contentHash == first)
     }
 }
+
+// MARK: - Writing back (Phase 4)
+
+@Suite struct WriteBackTests {
+    let mac = "mac-device", meta = NoteDoc.Meta()
+
+    /// The phone edits; the Mac writes the merged text into Stickies; Stickies saves it. Reading that
+    /// save back must not apply the phone's edit a second time.
+    @Test func ourOwnWriteComingBackIsNotAnEdit() throws {
+        let doc = try NoteDoc.create(plain("Buy milk\nCall mom"), meta: meta, deviceId: mac)
+        let phone = try Document(doc.save())
+        try lineAwareUpdate(phone, NoteDoc.textObj(phone), to: "Buy milk\nBuy eggs\nCall mom")
+        try doc.merge(other: phone)
+
+        // Written into Stickies at the merged heads; the file now holds the merged text.
+        let written = doc.heads()
+        let target = try NoteDoc.content(doc)
+        let echoed = try Bridge.applyFromStickies(doc: doc, bridgeHeads: written, base: FileBase(content: target), content: target, meta: meta, deviceId: mac)
+        #expect(echoed == written)
+        #expect(text(doc) == "Buy milk\nBuy eggs\nCall mom")
+    }
+
+    /// The phone bolds a word, but only text can go into a running Stickies. When the text-only
+    /// write comes back without the bold, the bold must stay.
+    @Test func phoneFormattingSurvivesATextOnlyWrite() throws {
+        let doc = try NoteDoc.create(plain("hello world"), meta: meta, deviceId: mac)
+        let phone = try Document(doc.save())
+        let obj = try NoteDoc.textObj(phone)
+        try phone.spliceText(obj: obj, start: 11, delete: 0, value: "!")
+        try phone.mark(obj: obj, start: 6, end: 11, expand: .after, name: "bold", value: .Boolean(true))
+        try doc.merge(other: phone)
+
+        let written = doc.heads()
+        // What Stickies will hold: the new text, with the file's old (plain) formatting.
+        let expected = FileBase(content: plain("hello world!"), unknownMarks: [11..<12])
+        _ = try Bridge.applyFromStickies(doc: doc, bridgeHeads: written, base: expected, content: plain("hello world!"), meta: meta, deviceId: mac)
+        #expect(try NoteDoc.content(doc).marks.contains(RichMark(start: 6, end: 11, name: "bold", value: .bool(true))))
+    }
+
+    /// Edits the user makes in Stickies after that are still picked up, formatting included.
+    @Test func macEditsAfterAWriteStillCount() throws {
+        let doc = try NoteDoc.create(plain("hello world"), meta: meta, deviceId: mac)
+        let base = FileBase(content: plain("hello world"))
+        let file = NoteMapper.content(from: attributed([("hello ", [:]), ("world", [.font: boldHelvetica]), ("!", [:])]))
+        _ = try Bridge.applyFromStickies(doc: doc, bridgeHeads: doc.heads(), base: base, content: file, meta: meta, deviceId: mac)
+        let c = try NoteDoc.content(doc)
+        #expect(c.text == "hello world!")
+        #expect(c.marks.contains(RichMark(start: 6, end: 11, name: "bold", value: .bool(true))))
+    }
+
+    @Test func patchKeepsFormattingAndAppliesMarks() throws {
+        let file = attributed([("hello ", [:]), ("world", [.font: boldHelvetica]), (" again", [:])])
+        var target = NoteMapper.content(from: file)
+        target.text = "hello brave world again"
+        target.marks = [RichMark(start: 12, end: 17, name: "bold", value: .bool(true)),
+                        RichMark(start: 0, end: 5, name: "underline", value: .bool(true))]
+
+        let textOnly = StickiesPatch.apply(to: file, target: target, formatting: false)
+        #expect(textOnly.string == "hello brave world again")
+        #expect(NoteMapper.content(from: textOnly).marks.contains(RichMark(start: 12, end: 17, name: "bold", value: .bool(true))))
+
+        let full = StickiesPatch.apply(to: file, target: target, formatting: true)
+        #expect(NoteMapper.content(from: full).sameContent(as: target))
+    }
+
+    @Test func fileWriterRefusesWhileStickiesRuns() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stickeez-writer-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let uuid = "AAAAAAAA-2222-3333-4444-555555555555"
+        let s = attributed([("before", [:])])
+        try s.fileWrapper(from: NSRange(location: 0, length: s.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
+            .write(to: dir.appendingPathComponent("\(uuid).rtfd"), options: .atomic, originalContentsURL: nil)
+
+        let app = SimulatedStickies(directory: dir)
+        #expect(stickiesApp(for: dir).isReal == false)
+        let writer = StickiesFileWriter(directory: dir, app: app)
+        await app.launchInBackground()
+        #expect(throws: WriteError.stickiesRunning) { try writer.write(uuid: uuid, attributed([("after", [:])])) }
+        #expect(try StickiesReader(directory: dir).read(uuid: uuid).text.string == "before")
+
+        #expect(await app.quit(timeout: 1))
+        try writer.write(uuid: uuid, attributed([("after", [:])]))
+        #expect(try StickiesReader(directory: dir).read(uuid: uuid).text.string == "after")
+        #expect(try StickiesReader(directory: dir).noteUUIDs() == [uuid])
+    }
+
+    @Test func mapsTheCursorThroughEdits() {
+        let ax = StickiesAccessibility()
+        let current = "abc\ndef"
+        let edits = lineAwareEdits(from: current, to: "abXc\ndef")
+        let u16 = StickiesPatch.utf16Offsets(current)
+        #expect(ax.mapLocation(1, edits, u16) == 1)
+        #expect(ax.mapLocation(5, edits, u16) == 6)
+    }
+}

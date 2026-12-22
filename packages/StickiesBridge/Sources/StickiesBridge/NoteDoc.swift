@@ -86,24 +86,64 @@ public enum NoteDoc {
         guard length > 0 else { return }
         let have = try doc.marks(obj: obj)
         for name in MarkName.all {
-            var cur = [RichMark.Value?](repeating: nil, count: length)
-            var tgt = cur
-            for m in have where m.name == name {
-                let v = RichMark.Value(m.value)
-                for i in Int(m.start)..<min(Int(m.end), length) { cur[i] = v }
-            }
+            var tgt = [RichMark.Value?](repeating: nil, count: length)
             for m in want where m.name == name {
                 for i in max(0, m.start)..<min(m.end, length) { tgt[i] = m.value }
             }
-            var i = 0
-            while i < length {
-                guard cur[i] != tgt[i] else { i += 1; continue }
-                let value = tgt[i]
-                var j = i + 1
-                while j < length && cur[j] != tgt[j] && tgt[j] == value { j += 1 }
-                try doc.mark(obj: obj, start: UInt64(i), end: UInt64(j), expand: value == nil ? .none : .after, name: name, value: value?.scalar ?? .Null)
-                i = j
+            try setMark(doc, obj, name, from: values(have, name, length), to: tgt)
+        }
+    }
+
+    /// Three-way formatting merge for the bridge step. The text of `obj` has just been brought from
+    /// `base` to the file's text by `edits`. A character takes the file's formatting where the user
+    /// changed it in Stickies (it differs from `base`) or typed it there (it's new); everywhere
+    /// else the doc keeps its own, which may hold formatting from the phone that Stickies hasn't
+    /// got yet.
+    static func mergeMarks(_ doc: Document, _ obj: ObjId, base: FileBase, edits: [TextEdit], file: NoteContent) throws {
+        let length = file.length
+        guard length > 0 else { return }
+        let map = EditMap(oldLength: base.content.length, newLength: length, edits: edits)
+        var unknown = [Bool](repeating: false, count: length)
+        for r in base.unknownMarks {
+            for i in max(0, r.lowerBound)..<min(r.upperBound, map.newIndex.count) {
+                if let j = map.newIndex[i] { unknown[j] = true }
             }
+        }
+        let have = try doc.marks(obj: obj)
+        for name in MarkName.all {
+            let cur = values(have, name, length)
+            let fileValues = file.values(name)
+            var was = [RichMark.Value?](repeating: nil, count: length)
+            for (i, v) in base.content.values(name).enumerated() {
+                if let j = map.newIndex[i] { was[j] = v }
+            }
+            var tgt = cur
+            for k in 0..<length {
+                if map.inserted[k] || (!unknown[k] && fileValues[k] != was[k]) { tgt[k] = fileValues[k] }
+            }
+            try setMark(doc, obj, name, from: cur, to: tgt)
+        }
+    }
+
+    private static func values(_ marks: [Mark], _ name: String, _ length: Int) -> [RichMark.Value?] {
+        var out = [RichMark.Value?](repeating: nil, count: length)
+        for m in marks where m.name == name {
+            let v = RichMark.Value(m.value)
+            for i in Int(m.start)..<min(Int(m.end), length) { out[i] = v }
+        }
+        return out
+    }
+
+    /// Marks the runs where `cur` and `tgt` differ.
+    private static func setMark(_ doc: Document, _ obj: ObjId, _ name: String, from cur: [RichMark.Value?], to tgt: [RichMark.Value?]) throws {
+        var i = 0
+        while i < cur.count {
+            guard cur[i] != tgt[i] else { i += 1; continue }
+            let value = tgt[i]
+            var j = i + 1
+            while j < cur.count && cur[j] != tgt[j] && tgt[j] == value { j += 1 }
+            try doc.mark(obj: obj, start: UInt64(i), end: UInt64(j), expand: value == nil ? .none : .after, name: name, value: value?.scalar ?? .Null)
+            i = j
         }
     }
 

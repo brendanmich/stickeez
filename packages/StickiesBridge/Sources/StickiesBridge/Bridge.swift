@@ -3,16 +3,19 @@ import Foundation
 
 /// The forked-heads bridge step (plan §4.3, ADR 0003).
 public enum Bridge {
-    /// Applies what Stickies has on disk to `doc` as an edit made at `bridgeHeads`, the heads at
-    /// which the doc and the file last agreed, then merges it in. Remote edits merged since then
-    /// are kept.
+    /// Applies what Stickies has on disk to `doc` as an edit made at `bridgeHeads`, then merges it
+    /// in, so remote edits merged since then are kept.
     ///
-    /// Returns the new bridge heads: the fork's heads, which match the file. They become the
-    /// merged heads only once the merged text has been written back to Stickies (Phase 4).
-    /// Returns `bridgeHeads` unchanged if the file matches the doc at those heads.
+    /// `base` is what the file held at `bridgeHeads` (`FileBase`): only the differences between it
+    /// and `content` become edits. Without it (or if it no longer matches the doc's text at those
+    /// heads), the doc at `bridgeHeads` stands in for it.
+    ///
+    /// Returns the new bridge heads: the fork's heads, whose text matches the file. Returns
+    /// `bridgeHeads` unchanged if the file brings nothing new.
     public static func applyFromStickies(
         doc: Document,
         bridgeHeads: Set<ChangeHash>,
+        base: FileBase? = nil,
         content: NoteContent,
         meta: NoteDoc.Meta,
         deviceId: String,
@@ -20,8 +23,16 @@ public enum Bridge {
     ) throws -> Set<ChangeHash> {
         let fork = try doc.forkAt(heads: bridgeHeads)
         let obj = try NoteDoc.textObj(fork)
-        try lineAwareUpdate(fork, obj, to: content.text)
-        try NoteDoc.reconcileMarks(fork, obj, want: content.marks)
+        let forkText = try fork.text(obj: obj)
+        let matching = base.flatMap { $0.content.text.unicodeScalars.elementsEqual(forkText.unicodeScalars) ? $0 : nil }
+        let base = try matching ?? FileBase(content: NoteDoc.content(fork))
+        let edits = lineAwareEdits(from: forkText, to: content.text)
+        for e in edits.reversed() {
+            var insert = String.UnicodeScalarView()
+            insert.append(contentsOf: e.insert)
+            try fork.spliceText(obj: obj, start: UInt64(e.start), delete: Int64(e.delete), value: String(insert))
+        }
+        try NoteDoc.mergeMarks(fork, obj, base: base, edits: edits, file: content)
         try NoteDoc.writeMeta(fork, meta, content: content)
         if fork.heads() == bridgeHeads { return bridgeHeads }
         try NoteDoc.stamp(fork, deviceId: deviceId, now: now)

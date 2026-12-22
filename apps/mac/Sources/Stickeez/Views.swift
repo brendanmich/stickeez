@@ -17,6 +17,12 @@ struct MenuContent: View {
             Button("Confirm Deleting \(Words.count(model.status!.pendingBulkDeletion, "Note"))…") { model.confirmBulkDeletion() }
         }
         if model.config?.recoveryKeyUnsaved == true { Text("⚠︎ Recovery key not saved") }
+        if let waiting = model.status?.waitingForStickies, waiting > 0 {
+            Text("\(Words.count(waiting, "change")) waiting for Stickies to close")
+            Button("Apply Now") { model.applyWaitingNow() }
+                .help("Quits Stickies, writes the changes, and opens Stickies again.")
+        }
+        if model.status?.dryRun == true { Text("Dry run: nothing is written into Stickies") }
         Divider()
         if model.isSetUp {
             Button("Sync Now") { model.syncNow() }
@@ -222,10 +228,15 @@ struct PermissionsStep: View {
         Text("Stickeez reads your notes from Stickies' folder. macOS asks you to allow this once: in System Settings → Privacy & Security → Full Disk Access, turn on Stickeez.")
         Label(allowed ? "Full Disk Access is on" : "Full Disk Access isn't on yet",
               systemImage: allowed ? "checkmark.circle.fill" : "exclamationmark.triangle")
+        Text("Optional: also turn on Stickeez in **Accessibility**. Then edits from your phone appear in notes while Stickies is open. Without it, they wait until Stickies is closed.")
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Label(report.accessibility ? "Accessibility is on" : "Accessibility isn't on",
+              systemImage: report.accessibility ? "checkmark.circle.fill" : "circle")
         HStack {
             Button("Open System Settings") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
             }
+            Button("Accessibility…") { openAccessibility() }
             Button("Check Again") { refresh() }
             Spacer()
             Button("Finish") { Task { await model.finishSetup() } }
@@ -247,6 +258,13 @@ struct PermissionsStep: View {
     }
 }
 
+/// Asks macOS to list Stickeez under Accessibility, then opens that pane.
+func openAccessibility() {
+    let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+    _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+}
+
 struct SettingsPane: View {
     @ObservedObject var model: AppModel
     var body: some View {
@@ -261,6 +279,16 @@ struct SettingsPane: View {
             LabeledContent("Notes", value: "\(s.notes)")
         }
         LabeledContent("Login item", value: LoginItem.describe(LoginItem.status))
+        HStack {
+            LabeledContent("Accessibility", value: model.status?.permissions?.accessibility == true ? "On" : "Off")
+            if model.status?.permissions?.accessibility != true {
+                Button("Turn On…") { openAccessibility() }
+            }
+        }
+        if model.status?.permissions?.accessibility != true {
+            Text("With Accessibility on, edits from your phone appear in notes while Stickies is open.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
         if model.config?.recoveryKeyUnsaved == true {
             Text("You haven't saved your recovery key. Without it, losing all your devices means losing your notes.").foregroundStyle(.orange)
         }

@@ -20,6 +20,11 @@ public struct AgentStatus: Codable, Equatable, Sendable {
     public var pendingBulkDeletion: Int
     public var recoveryKeyUnsaved: Bool
     public var permissions: PermissionDoctor.Report?
+    /// Edits from other devices waiting for Stickies to close (formatting, or text without
+    /// Accessibility). Optional so older status files still load.
+    public var waitingForStickies: Int?
+    /// The developer "Dry run" switch is on: nothing is written into Stickies.
+    public var dryRun: Bool?
 
     public static func read(_ paths: Paths) -> AgentStatus? { try? readJSON(AgentStatus.self, from: paths.status) }
 }
@@ -35,6 +40,7 @@ public actor Agent {
     let engine: SyncEngine
     let session: Session
     let client: SyncClient
+    let writeBack: WriteBack
     private let api: API
     private let accountKey: Data
     private var watcher: StickiesWatcher?
@@ -48,6 +54,13 @@ public actor Agent {
     private var permissionRecheck: Task<Void, Never>?
     /// Whether the last scan ran without the index (a Mac that joined an existing account waits for it).
     private var waitingForIndex = false
+    private var waitingWrites = 0
+    private var writeRetry: Task<Void, Never>?
+    private var idleCycle: Task<Void, Never>?
+    private var cycling = false
+    /// After this long without input, Stickies may be quit and relaunched to apply waiting edits
+    /// (plan §4.4 B).
+    public static let idleBeforeCycle: TimeInterval = 300
     public nonisolated let statusChanged: @Sendable (AgentStatus) -> Void
 
     public init(paths: Paths, config: AgentConfig, secrets: SecretStore, reader: StickiesReader = StickiesReader(),
@@ -65,6 +78,7 @@ public actor Agent {
         self.api = api
         self.accountKey = ak
         self.client = SyncClient(api: api, session: session, engine: engine)
+        self.writeBack = WriteBack(reader: reader, paths: paths)
     }
 
     public func start() async {
@@ -76,6 +90,8 @@ public actor Agent {
 
     public func stop() async {
         permissionRecheck?.cancel()
+        writeRetry?.cancel()
+        idleCycle?.cancel()
         watcher?.stop()
         await client.stop()
         try? await engine.save()
@@ -98,10 +114,11 @@ public actor Agent {
         scanTask = nil
     }
 
-    /// Something arrived from the server. If it brought the index this Mac was waiting for, the
-    /// notes already in Stickies can now be added.
+    /// Something arrived from the server: edits to write into Stickies, or the index this Mac was
+    /// waiting for (then the notes already in Stickies can be added). A scan does both.
     private func syncChanged() async {
-        if waitingForIndex, await engine.hasIndex { requestScan() }
+        let ready = await engine.hasIndex
+        if !waitingForIndex || ready { requestScan() }
         await publish()
     }
 
@@ -129,6 +146,74 @@ public actor Agent {
         } catch {
             lastSummary = nil
         }
+        await writeIntoStickies()
+        await publish()
+    }
+
+    // MARK: Writing into Stickies (plan §4.4)
+
+    private func writeIntoStickies() async {
+        guard let r = try? await writeBack.run(engine: engine) else { return }
+        waitingWrites = r.waiting
+        if r.needsScan { rescanRequested = true }
+        if r.deferred > 0 { retryWrites(after: 2) }
+        if r.waiting > 0 { watchForIdle() }
+    }
+
+    private func retryWrites(after seconds: Double) {
+        guard writeRetry == nil else { return }
+        writeRetry = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            await self?.retryFired()
+        }
+    }
+
+    private func retryFired() {
+        writeRetry = nil
+        requestScan()
+    }
+
+    /// While edits wait for Stickies to close, check now and then whether the user has stepped away.
+    private func watchForIdle() {
+        guard idleCycle == nil, writeBack.app.isReal else { return }
+        idleCycle = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                guard let self, await self.idleCheck() else { break }
+            }
+            await self?.idleCycleEnded()
+        }
+    }
+
+    /// Whether to keep watching.
+    private func idleCheck() async -> Bool {
+        guard waitingWrites > 0 else { return false }
+        if StickiesAccessibility.secondsSinceInput >= Self.idleBeforeCycle, !WriteBack.isDryRun(paths) {
+            await applyWaitingNow()
+        }
+        return waitingWrites > 0
+    }
+
+    private func idleCycleEnded() { idleCycle = nil }
+
+    /// Quits Stickies, writes what's waiting, and opens Stickies again in the background (plan
+    /// §4.4 B). Quitting saves Stickies' own unsaved changes first; the scan merges them before
+    /// anything is written. If Stickies doesn't quit within a few seconds, nothing is written.
+    public func applyWaitingNow() async {
+        guard !cycling, waitingWrites > 0 else { return }
+        cycling = true
+        defer { cycling = false }
+        let app = writeBack.app
+        let wasRunning = app.isRunning
+        if wasRunning {
+            guard await app.quit(timeout: 3) else {
+                writeBack.log("Stickies didn't quit; nothing written")
+                return
+            }
+        }
+        requestScan()
+        await scanTask?.value
+        if wasRunning { await app.launchInBackground() }
         await publish()
     }
 
@@ -209,7 +294,8 @@ public actor Agent {
             server: config.serverURL.absoluteString, username: config.username, deviceId: config.deviceId,
             state: state, detail: detail, notes: s.notes, outbox: s.outbox,
             lastPushedAt: s.lastPushedAt, lastPulledAt: s.lastPulledAt, lastScanAt: lastScanAt,
-            pendingBulkDeletion: s.pendingDeletion, recoveryKeyUnsaved: config.recoveryKeyUnsaved, permissions: permissions)
+            pendingBulkDeletion: s.pendingDeletion, recoveryKeyUnsaved: config.recoveryKeyUnsaved, permissions: permissions,
+            waitingForStickies: waitingWrites, dryRun: WriteBack.isDryRun(paths))
     }
 
     public func publish() async {

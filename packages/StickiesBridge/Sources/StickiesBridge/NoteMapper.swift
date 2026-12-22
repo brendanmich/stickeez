@@ -3,8 +3,8 @@ import Foundation
 
 /// A formatting mark over `[start, end)`, in Unicode-scalar offsets (Automerge's default text
 /// encoding for loaded documents; ADR 0003).
-public struct RichMark: Equatable, Hashable, Sendable {
-    public enum Value: Equatable, Hashable, Sendable {
+public struct RichMark: Codable, Equatable, Hashable, Sendable {
+    public enum Value: Codable, Equatable, Hashable, Sendable {
         case bool(Bool)
         case string(String)
         case number(Double)
@@ -21,7 +21,7 @@ public struct RichMark: Equatable, Hashable, Sendable {
 }
 
 /// Note text plus formatting, independent of AppKit.
-public struct NoteContent: Equatable, Sendable {
+public struct NoteContent: Codable, Equatable, Sendable {
     public var text: String
     public var marks: [RichMark]
     /// The font most of the note uses; runs in other fonts or sizes get `font` / `fontSize` marks.
@@ -30,6 +30,81 @@ public struct NoteContent: Equatable, Sendable {
 
     public init(text: String, marks: [RichMark], baseFont: String, baseFontSize: Double) {
         self.text = text; self.marks = marks; self.baseFont = baseFont; self.baseFontSize = baseFontSize
+    }
+
+    /// Length in Unicode scalars, the unit of every offset here.
+    public var length: Int { text.unicodeScalars.count }
+
+    /// The value of mark `name` at each scalar offset (nil where it isn't set).
+    public func values(_ name: String) -> [RichMark.Value?] {
+        var out = [RichMark.Value?](repeating: nil, count: length)
+        for m in marks where m.name == name {
+            for i in max(0, m.start)..<min(m.end, out.count) { out[i] = m.value }
+        }
+        return out
+    }
+
+    /// Same text and the same formatting on every character (however the runs are split).
+    public func sameContent(as other: NoteContent) -> Bool {
+        text.unicodeScalars.elementsEqual(other.text.unicodeScalars) && sameFormatting(as: other)
+    }
+
+    /// The same formatting on every character. Only meaningful for texts of the same length.
+    public func sameFormatting(as other: NoteContent) -> Bool {
+        MarkName.all.allSatisfy { values($0) == other.values($0) }
+    }
+}
+
+/// What a Stickies file holds, as far as this Mac knows: the note as last read from the file, or
+/// as last written into it. The bridge compares the file against this to find the user's own
+/// edits in Stickies (plan §4.3).
+public struct FileBase: Codable, Equatable, Sendable {
+    public var content: NoteContent
+    /// Scalar ranges whose formatting in the file isn't known: text this Mac typed into Stickies
+    /// through Accessibility, which takes the formatting of its neighbours (ADR 0002, finding 11).
+    /// Formatting there is never read back as an edit.
+    public var unknownMarks: [Range<Int>]
+
+    public init(content: NoteContent, unknownMarks: [Range<Int>] = []) {
+        self.content = content; self.unknownMarks = unknownMarks
+    }
+
+    /// What the file holds after its text is changed to `text` in Stickies: the formatting moves
+    /// with the text, and the new text's formatting isn't known.
+    public func afterTextEdit(to text: String) -> FileBase {
+        let edits = lineAwareEdits(from: content.text, to: text)
+        let newLength = text.unicodeScalars.count
+        let map = EditMap(oldLength: content.length, newLength: newLength, edits: edits)
+        var marks: [RichMark] = []
+        for name in MarkName.all {
+            var moved = [RichMark.Value?](repeating: nil, count: newLength)
+            for (i, v) in content.values(name).enumerated() { if let j = map.newIndex[i] { moved[j] = v } }
+            var i = 0
+            while i < newLength {
+                guard let v = moved[i] else { i += 1; continue }
+                var j = i + 1
+                while j < newLength && moved[j] == v { j += 1 }
+                marks.append(RichMark(start: i, end: j, name: name, value: v))
+                i = j
+            }
+        }
+        var unknown: [Range<Int>] = []
+        for r in unknownMarks {
+            let kept = (max(0, r.lowerBound)..<min(r.upperBound, map.newIndex.count)).compactMap { map.newIndex[$0] }
+            if let lo = kept.min(), let hi = kept.max() { unknown.append(lo..<(hi + 1)) }
+        }
+        var k = 0
+        while k < newLength {
+            guard map.inserted[k] else { k += 1; continue }
+            var e = k + 1
+            while e < newLength && map.inserted[e] { e += 1 }
+            unknown.append(k..<e)
+            k = e
+        }
+        var next = content
+        next.text = text
+        next.marks = marks.sorted { ($0.start, $0.name) < ($1.start, $1.name) }
+        return FileBase(content: next, unknownMarks: unknown)
     }
 }
 

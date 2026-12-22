@@ -31,6 +31,27 @@ struct NoteRecord: Codable, Equatable {
     var bridgeHeads: Data
     var snapshotHash: String
     var deletedAt: Date?
+    /// What the Stickies file holds at `bridgeHeads` (plan §4.3). Optional so older state files load.
+    var fileBase: FileBase?
+    /// The note's window frame from `.SavedStickiesState`, to find its window for Accessibility edits.
+    var window: String?
+}
+
+/// A note whose doc has moved past what its Stickies file holds (plan §4.4): edits from another
+/// device to write into Stickies.
+public struct WritePlan: Sendable {
+    public var uuid: String
+    public var docId: String
+    /// The doc's heads; once written, the file and the doc agree at these.
+    public var heads: Data
+    public var target: NoteContent
+    /// What the file should hold now; the writer checks the file still does.
+    public var base: FileBase
+    public var snapshotHash: String
+    public var window: String?
+    /// The text differs (it can go in through Accessibility while Stickies runs). Otherwise only
+    /// the formatting does, which needs Stickies closed.
+    public var textChanged: Bool
 }
 
 struct DocSync: Codable, Equatable {
@@ -147,10 +168,12 @@ public actor SyncEngine {
                 if rec.snapshotHash == hash && rec.deletedAt == nil { summary.unchanged += 1; continue }
                 let content = NoteMapper.content(from: snap.text)
                 let heads = rec.bridgeHeads.heads() ?? []
-                let newHeads = try Bridge.applyFromStickies(doc: doc, bridgeHeads: heads, content: content, meta: meta, deviceId: deviceId, now: now)
+                let newHeads = try Bridge.applyFromStickies(doc: doc, bridgeHeads: heads, base: rec.fileBase, content: content, meta: meta, deviceId: deviceId, now: now)
                 if newHeads != heads { put(rec.docId, doc) }
                 rec.bridgeHeads = newHeads.raw()
                 rec.snapshotHash = hash
+                rec.fileBase = FileBase(content: content)
+                rec.window = snap.window?.frame
                 if rec.deletedAt != nil {
                     rec.deletedAt = nil
                     try IndexDoc.upsert(index, noteId: snap.uuid, docId: rec.docId, order: snap.window?.order ?? 0, origin: "mac", boundToMac: deviceId)
@@ -161,11 +184,13 @@ public actor SyncEngine {
                 summary.unchanged += newHeads == heads ? 1 : 0
             } else {
                 let docId = Base64URL.encode(V1.randomBytes(16))
-                let doc = try NoteDoc.create(NoteMapper.content(from: snap.text), meta: meta, deviceId: deviceId, now: now)
+                let content = NoteMapper.content(from: snap.text)
+                let doc = try NoteDoc.create(content, meta: meta, deviceId: deviceId, now: now)
                 put(docId, doc)
                 try IndexDoc.upsert(index, noteId: snap.uuid, docId: docId, order: snap.window?.order ?? 0, origin: "mac", boundToMac: deviceId)
                 put(indexDocId, index)
-                state.notes[snap.uuid] = NoteRecord(docId: docId, bridgeHeads: doc.heads().raw(), snapshotHash: hash, deletedAt: nil)
+                state.notes[snap.uuid] = NoteRecord(docId: docId, bridgeHeads: doc.heads().raw(), snapshotHash: hash, deletedAt: nil,
+                                                    fileBase: FileBase(content: content), window: snap.window?.frame)
                 summary.created += 1
             }
         }
@@ -203,6 +228,36 @@ public actor SyncEngine {
             state.notes[uuid]?.deletedAt = now
         }
         put(indexDocId, index)
+    }
+
+    // MARK: Docs → Stickies
+
+    /// Notes whose doc has edits their Stickies file doesn't (plan §4.4), in no particular order.
+    public func pendingWrites() throws -> [WritePlan] {
+        var out: [WritePlan] = []
+        for (uuid, rec) in state.notes where rec.deletedAt == nil {
+            guard let doc = try doc(rec.docId) else { continue }
+            let heads = doc.heads()
+            if heads == rec.bridgeHeads.heads() && rec.fileBase != nil { continue }
+            let target = try NoteDoc.content(doc)
+            let base = try rec.fileBase ?? FileBase(content: NoteDoc.content(doc.forkAt(heads: rec.bridgeHeads.heads() ?? [])))
+            if target.sameContent(as: base.content) { continue }
+            out.append(WritePlan(
+                uuid: uuid, docId: rec.docId, heads: heads.raw(), target: target, base: base, snapshotHash: rec.snapshotHash,
+                window: rec.window, textChanged: !target.text.unicodeScalars.elementsEqual(base.content.text.unicodeScalars)))
+        }
+        return out
+    }
+
+    /// `plan` was written into Stickies: the file now holds `base`, and the doc and the file agree
+    /// at the plan's heads. `snapshotHash` is the file's new hash when it's already on disk (a
+    /// direct write); after an Accessibility edit it comes with Stickies' next save instead.
+    public func wrote(_ plan: WritePlan, base: FileBase, snapshotHash: String?) {
+        guard var rec = state.notes[plan.uuid], rec.docId == plan.docId else { return }
+        rec.bridgeHeads = plan.heads
+        rec.fileBase = base
+        if let snapshotHash { rec.snapshotHash = snapshotHash }
+        state.notes[plan.uuid] = rec
     }
 
     // MARK: Docs → outbox

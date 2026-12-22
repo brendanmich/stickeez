@@ -26,6 +26,8 @@ public struct Paths: Sendable {
     public var docs: URL { root.appendingPathComponent("docs", isDirectory: true) }
     public var backups: URL { root.appendingPathComponent("backups", isDirectory: true) }
     public var logs: URL { root.appendingPathComponent("logs", isDirectory: true) }
+    /// Present while the developer "Dry run" switch is on: writes into Stickies are only logged.
+    public var dryRunFlag: URL { root.appendingPathComponent("dry-run") }
 
     /// Creates the directories (mode 0700) and keeps them out of Time Machine: Stickies itself is
     /// the user-visible copy (plan §4.2).

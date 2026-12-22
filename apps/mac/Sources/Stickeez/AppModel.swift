@@ -63,6 +63,10 @@ final class AppModel: ObservableObject {
         Task { await agent?.requestScan() }
     }
 
+    func applyWaitingNow() {
+        Task { await agent?.applyWaitingNow() }
+    }
+
     func confirmBulkDeletion() {
         Task { try? await agent?.confirmBulkDeletion() }
     }

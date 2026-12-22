@@ -7,7 +7,7 @@ import StickeezCore
 enum CLI {
     static let commands: Set<String> = [
         "version", "doctor", "status", "handoff-export", "handoff-import", "handoff-clear",
-        "launch", "quit-running", "register-login-item", "unregister-login-item", "dev", "help", "--help",
+        "launch", "quit-running", "register-login-item", "unregister-login-item", "dry-run", "dev", "help", "--help",
     ]
     static let quitNotification = Notification.Name("org.stickeez.quit")
 
@@ -44,6 +44,20 @@ enum CLI {
             try? LoginItem.unregister()
             print(LoginItem.describe(LoginItem.status))
             return 0
+        case "dry-run":
+            // Plan §4.5: with it on, the agent logs what it would write into Stickies (logs/writes.log)
+            // and writes nothing.
+            let paths = Paths()
+            switch args.dropFirst().first {
+            case "on":
+                try? paths.prepare()
+                FileManager.default.createFile(atPath: paths.dryRunFlag.path, contents: Data())
+            case "off": try? FileManager.default.removeItem(at: paths.dryRunFlag)
+            case nil: break
+            default: print("usage: Stickeez dry-run [on|off]"); return 2
+            }
+            print(WriteBack.isDryRun(paths) ? "Dry run is on: nothing is written into Stickies." : "Dry run is off.")
+            return 0
         case "dev":
             return await Dev.run(Array(args.dropFirst()))
         default:
@@ -53,6 +67,7 @@ enum CLI {
               (no command)        Run the menu-bar app
               status [--json]     What the running agent is doing
               doctor [--json]     Check configuration, permissions, keychain, server and login item
+              dry-run [on|off]    Log edits instead of writing them into Stickies
               version
             """)
             return 0

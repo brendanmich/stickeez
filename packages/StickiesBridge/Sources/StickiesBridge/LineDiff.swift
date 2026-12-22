@@ -1,11 +1,18 @@
 import Automerge
 import Foundation
 
-/// Replaces the text of `obj` with `newText` using the line-aware diff from ADR 0003: diff by lines
-/// (Myers, via CollectionDifference), and by characters only inside a single changed line.
-/// Offsets are Unicode scalars, matching `Document`'s default text encoding.
-public func lineAwareUpdate(_ doc: Document, _ obj: ObjId, to newText: String) throws {
-    let old = splitLines(try doc.text(obj: obj)), new = splitLines(newText)
+/// One replacement in a text: `delete` scalars at `start` (an offset in the old text) become `insert`.
+public struct TextEdit: Equatable, Sendable {
+    public var start: Int
+    public var delete: Int
+    public var insert: [Unicode.Scalar]
+}
+
+/// The line-aware diff from ADR 0003: diff by lines (Myers, via CollectionDifference), and by
+/// characters only inside a single changed line. Offsets are Unicode scalars, matching
+/// `Document`'s default text encoding. Edits are in ascending order and don't overlap.
+public func lineAwareEdits(from oldText: String, to newText: String) -> [TextEdit] {
+    let old = splitLines(oldText), new = splitLines(newText)
     var removed = Set<Int>(), inserted = Set<Int>()
     for change in new.difference(from: old) {
         switch change {
@@ -25,8 +32,8 @@ public func lineAwareUpdate(_ doc: Document, _ obj: ObjId, to newText: String) t
     }
     var lineStart = [0]
     for line in old { lineStart.append(lineStart.last! + line.count) }
-    // From the end, so earlier offsets stay valid.
-    for (o, n) in hunks.reversed() {
+    var edits: [TextEdit] = []
+    for (o, n) in hunks {
         var start = lineStart[o.lowerBound]
         var oldPart = Array(old[o].joined())
         var newPart = Array(new[n].joined())
@@ -39,9 +46,40 @@ public func lineAwareUpdate(_ doc: Document, _ obj: ObjId, to newText: String) t
             oldPart = Array(oldPart[p..<(oldPart.count - s)])
             newPart = Array(newPart[p..<(newPart.count - s)])
         }
+        edits.append(TextEdit(start: start, delete: oldPart.count, insert: newPart))
+    }
+    return edits
+}
+
+/// Replaces the text of `obj` with `newText` using `lineAwareEdits`.
+public func lineAwareUpdate(_ doc: Document, _ obj: ObjId, to newText: String) throws {
+    // From the end, so earlier offsets stay valid.
+    for e in lineAwareEdits(from: try doc.text(obj: obj), to: newText).reversed() {
         var insert = String.UnicodeScalarView()
-        insert.append(contentsOf: newPart)
-        try doc.spliceText(obj: obj, start: UInt64(start), delete: Int64(oldPart.count), value: String(insert))
+        insert.append(contentsOf: e.insert)
+        try doc.spliceText(obj: obj, start: UInt64(e.start), delete: Int64(e.delete), value: String(insert))
+    }
+}
+
+/// Where each old scalar offset ends up after `edits` (nil if it was deleted), and which new
+/// offsets are inserted text.
+struct EditMap {
+    let newIndex: [Int?]
+    let inserted: [Bool]
+
+    init(oldLength: Int, newLength: Int, edits: [TextEdit]) {
+        var map = [Int?](repeating: nil, count: oldLength)
+        var ins = [Bool](repeating: false, count: newLength)
+        var delta = 0, next = 0
+        for e in edits {
+            while next < e.start { map[next] = next + delta; next += 1 }
+            for k in 0..<e.insert.count where e.start + delta + k < newLength { ins[e.start + delta + k] = true }
+            next = e.start + e.delete
+            delta += e.insert.count - e.delete
+        }
+        while next < oldLength { map[next] = next + delta; next += 1 }
+        newIndex = map
+        inserted = ins
     }
 }
 

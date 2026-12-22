@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// Reads Stickies' files. Never writes. Callers must run this off the main thread: until the app
+/// Reads Stickies' files. Never writes (`StickiesFileWriter` does). Callers must run this off the main thread: until the app
 /// has Full Disk Access, opening the container can block for minutes on a consent prompt (ADR 0001).
 public struct StickiesReader: Sendable {
     public let directory: URL
@@ -11,7 +11,12 @@ public struct StickiesReader: Sendable {
         if let override = ProcessInfo.processInfo.environment["STICKEEZ_STICKIES_DIR"], !override.isEmpty {
             return URL(fileURLWithPath: override)
         }
-        return FileManager.default.homeDirectoryForCurrentUser
+        return realDirectory
+    }
+
+    /// Where Stickies keeps its notes.
+    public static var realDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Containers/com.apple.Stickies/Data/Library/Stickies")
     }
 
