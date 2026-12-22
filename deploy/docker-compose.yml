@@ -9,7 +9,7 @@ services:
   stickeez:
     build:
       context: ..
-      dockerfile: deploy/Dockerfile
+      dockerfile: Dockerfile
     image: stickeez:local
     restart: unless-stopped
     environment:

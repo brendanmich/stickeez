@@ -1,7 +1,8 @@
 // The storage layer itself, on whichever database the suite runs against (see helpers.ts).
 import { describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config.js';
 import { markRestored } from '../src/db/db.js';
-import { scratchDatabase, settle } from './helpers.js';
+import { POSTGRES_URL, scratchDatabase, settle } from './helpers.js';
 
 describe('database', () => {
   it('rolls a transaction back, and keeps queries from outside it out of it', async () => {
@@ -54,5 +55,26 @@ describe('database', () => {
     } finally {
       await scratch.cleanup();
     }
+  });
+
+  it.skipIf(!POSTGRES_URL)('lets admin commands use only a database already at this schema version', async () => {
+    const scratch = scratchDatabase();
+    try {
+      await expect(scratch.open({ migrate: false })).rejects.toThrow('schema is v0 but this checkout expects');
+      await (await scratch.open()).close(); // the server migrates
+      const db = await scratch.open({ migrate: false });
+      await db.run('UPDATE schema_version SET version = version - 1'); // as if the server were older
+      await db.close();
+      await expect(scratch.open({ migrate: false })).rejects.toThrow('Run admin commands from the same version');
+    } finally {
+      await scratch.cleanup();
+    }
+  });
+
+  it('refuses SQLite on Heroku, where the disk is wiped on restart', () => {
+    const env = { STICKEEZ_PUBLIC_URL: 'https://notes.example.com' };
+    expect(loadConfig(env).database.kind).toBe('sqlite');
+    expect(() => loadConfig({ ...env, DYNO: 'web.1' })).toThrow('attach Heroku Postgres');
+    expect(loadConfig({ ...env, DYNO: 'web.1', DATABASE_URL: 'postgres://u:p@db.example.com/d' }).database.kind).toBe('postgres');
   });
 });

@@ -587,6 +587,17 @@ export class UserScope {
           owner = passkey.credential_id;
         } else if (e.deviceId || e.credentialId) {
           throw new ApiError(400, ErrorCode.BadRequest, 'Recovery envelopes have no device or credential');
+        } else if (!initialized) {
+          // Replacing it would silently invalidate the recovery key the user saved (and two Macs
+          // setting up at once would end up with different account keys). Resending the same one
+          // is fine: an interrupted setup retries.
+          const existing = await this.db.get<{ envelope: string }>(
+            "SELECT envelope FROM key_envelopes WHERE user_id = ? AND epoch = ? AND slot = 'recovery:'",
+            [this.userId, epoch],
+          );
+          if (existing && existing.envelope !== e.envelope) {
+            throw new ApiError(409, ErrorCode.AlreadyInitialized, 'This account already has a recovery key');
+          }
         }
         await this.db.run(
           `INSERT INTO key_envelopes (user_id, epoch, slot, kind, device_id, credential_id, envelope, updated_at)

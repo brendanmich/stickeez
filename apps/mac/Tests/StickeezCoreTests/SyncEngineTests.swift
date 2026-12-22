@@ -130,8 +130,44 @@ actor FakeLog {
         let bulk = try await mac.ingest(Array(notes.prefix(1)))   // 7 notes vanish at once
         #expect(bulk.guardedDeletions.count == 7 && bulk.deleted == 0)
         #expect(try await mac.indexEntries()["N1"]?.deletedAt == nil)
-        try await mac.confirmPendingDeletion()
+        try await mac.confirmPendingDeletion(present: ["N0"])
         #expect(try await mac.indexEntries()["N1"]?.deletedAt != nil)
+    }
+
+    @Test func confirmingAStaleBulkDeletionSparesNotesThatCameBack() async throws {
+        let mac = try account.engine()
+        try await mac.createIndex(deviceName: "Mac", agreementPub: "pub")
+        let notes = (0..<8).map { snapshot("N\($0)", "note \($0)") }
+        _ = try await mac.ingest(notes)
+        _ = try await mac.ingest(Array(notes.prefix(1)))           // 7 vanish: held for confirmation
+        let back = try await mac.ingest(Array(notes.dropLast()))  // 6 came back, N7 is gone
+        #expect(back.deleted == 1)
+        #expect(await mac.status.pendingDeletion == 0)
+
+        _ = try await mac.ingest(Array(notes.prefix(1)))           // held again
+        try await mac.confirmPendingDeletion(present: ["N0", "N1", "N2"]) // N1, N2 back since
+        let entries = try await mac.indexEntries()
+        #expect(entries["N1"]?.deletedAt == nil && entries["N2"]?.deletedAt == nil)
+        #expect(entries["N3"]?.deletedAt != nil)
+    }
+
+    @Test func liveBlobsNeverMoveTheCursorPastAGap() async throws {
+        let mac = try account.engine()
+        try await mac.createIndex(deviceName: "Mac", agreementPub: "pub")
+        _ = try await mac.ingest([snapshot("A", "a")])
+        try await mac.queueOutgoing()
+        let log = FakeLog()
+        let blobs = try await log.drain(mac) // seqs 1, 2
+
+        let other = try account.engine(device: "other-device-id-0000000")
+        try await other.apply(blobs[1], live: true) // seq 2 before seq 1: applied, cursor stays
+        #expect(await other.cursor == 0)
+        try await other.apply(blobs[0], live: true)
+        #expect(await other.cursor == 1)
+        try await other.apply(blobs[1], live: false) // pulled pages always move it
+        #expect(await other.cursor == 2)
+        await other.caughtUp(seq: 7)
+        #expect(await other.cursor == 7)
     }
 
     @Test func unreadableNotesAreNotTreatedAsDeleted() async throws {
@@ -146,14 +182,27 @@ actor FakeLog {
         let mac = try account.engine()
         try await mac.createIndex(deviceName: "Mac", agreementPub: "pub")
         _ = try await mac.ingest([snapshot("A", "a"), snapshot("B", "b")])
-        try await mac.hello(logId: "log-1")
+        try await mac.hello(logId: "log-1", headSeq: 0)
         try await mac.queueOutgoing()
         _ = try await FakeLog().drain(mac)
 
-        try await mac.hello(logId: "log-2") // server restored from a backup
+        try await mac.hello(logId: "log-2", headSeq: 0) // server restored from a backup
         let pending = await mac.pending
         #expect(pending.count == 3 && pending.allSatisfy { $0.kind == .snapshot && $0.coversSeq == nil })
         #expect(await mac.cursor == 0)
+    }
+
+    @Test func aLogThatEndsBeforeTheCursorCountsAsRestored() async throws {
+        let mac = try account.engine()
+        try await mac.createIndex(deviceName: "Mac", agreementPub: "pub")
+        _ = try await mac.ingest([snapshot("A", "a")])
+        try await mac.hello(logId: "log-1", headSeq: 0)
+        await mac.caughtUp(seq: 40)
+        try await mac.hello(logId: "log-1", headSeq: 40) // same log, still there: nothing to redo
+        #expect(await mac.pending.isEmpty)
+        try await mac.hello(logId: "log-1", headSeq: 12) // rolled back without mark-restored
+        #expect(await mac.cursor == 0)
+        #expect(await !mac.pending.isEmpty)
     }
 
     @Test func compactsAfterManyChanges() async throws {

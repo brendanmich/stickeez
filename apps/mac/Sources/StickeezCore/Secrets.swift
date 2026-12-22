@@ -7,6 +7,8 @@ public enum SecretName: String, CaseIterable, Sendable {
     case accountKey = "account-key"
     /// Secure Enclave `dataRepresentation`, or a software P-256 raw private key (ADR 0004).
     case deviceKey = "device-key"
+    /// The first Mac's new keys until the user has seen the recovery key (`PendingSetup`).
+    case pendingSetup = "pending-setup"
 }
 
 public protocol SecretStore: Sendable {

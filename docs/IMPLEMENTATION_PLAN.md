@@ -810,7 +810,8 @@ stickeez/
 ├── fixtures/
 │   ├── rtfd/                   # RTFD ↔ marks golden fixtures
 │   └── crypto/                 # cross-language test vectors (Swift ↔ TS must agree)
-├── deploy/                     # Dockerfile, docker-compose, Caddyfile, fly.toml, railway.json
+├── Dockerfile                  # server image (root: Heroku builds from the Dockerfile's directory)
+├── deploy/                     # docker-compose, Caddyfile, fly.toml, railway.json
 ├── docs/
 │   ├── setup/                  # LLM_SETUP.md, SETUP.md, steps/*.yaml (single source), maintainers.allowed_signers
 │   └── …                       # this plan, self-hosting, security model & crypto spec, ADRs

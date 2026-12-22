@@ -2,4 +2,4 @@
 # (DATABASE_URL), because a dyno's disk is wiped on every restart. See docs/setup/heroku.md.
 build:
   docker:
-    web: deploy/Dockerfile
+    web: Dockerfile

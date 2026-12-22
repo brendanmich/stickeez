@@ -1,5 +1,6 @@
 # stickeez server + (later) PWA. Build from the repo root:
-#   docker build -f deploy/Dockerfile -t stickeez .
+#   docker build -t stickeez .
+# It lives at the root because Heroku always builds from the Dockerfile's own directory.
 FROM node:24-trixie-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 RUN npm install -g pnpm@10.34.10

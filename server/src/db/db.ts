@@ -23,8 +23,13 @@ export type DatabaseTarget =
   | { kind: 'sqlite'; file: string }
   | { kind: 'postgres'; url: string; ssl: 'off' | 'verify' | 'no-verify'; schema?: string };
 
-export async function openDatabase(target: DatabaseTarget): Promise<Database> {
-  return target.kind === 'sqlite' ? openSqlite(target.file) : openPostgres(target);
+/**
+ * `migrate: false` (admin commands against Postgres) refuses to touch a schema that doesn't match
+ * this code instead of upgrading it: a checkout newer than the deployed server would otherwise
+ * migrate production under it, and the server would fail at its next start.
+ */
+export async function openDatabase(target: DatabaseTarget, opts: { migrate?: boolean } = {}): Promise<Database> {
+  return target.kind === 'sqlite' ? openSqlite(target.file) : openPostgres(target, opts);
 }
 
 /** Opens (creating if needed) and migrates a SQLite database. Pass ':memory:' for tests. */
@@ -50,7 +55,10 @@ export async function openSqlite(file: string): Promise<SqliteDatabase> {
 }
 
 /** Connects to and migrates a Postgres database. `schema` (tests) uses and creates that schema. */
-export async function openPostgres(target: Extract<DatabaseTarget, { kind: 'postgres' }>): Promise<PostgresDatabase> {
+export async function openPostgres(
+  target: Extract<DatabaseTarget, { kind: 'postgres' }>,
+  { migrate = true }: { migrate?: boolean } = {},
+): Promise<PostgresDatabase> {
   const pool = new pg.Pool({
     connectionString: target.url,
     max: 10,
@@ -59,8 +67,23 @@ export async function openPostgres(target: Extract<DatabaseTarget, { kind: 'post
     ssl: target.ssl === 'off' ? false : { rejectUnauthorized: target.ssl === 'verify' },
     ...(target.schema ? { options: `-c search_path=${target.schema}` } : {}),
   });
+  // Postgres (and Heroku's maintenance) can close idle pooled connections. Without a listener the
+  // pool's 'error' event would crash the process; the pool replaces the connection on its own.
+  pool.on('error', (err) => console.error(`Postgres connection lost: ${err.message}`));
   const db = new PostgresDatabase(pool);
   try {
+    if (!migrate) {
+      const current = await db
+        .get<{ version: number }>('SELECT version FROM schema_version')
+        .then((r) => r?.version ?? 0, () => 0);
+      if (current !== postgresMigrations.length) {
+        throw new Error(
+          `The database schema is v${current} but this checkout expects v${postgresMigrations.length}. ` +
+            'Run admin commands from the same version as the deployed server (and start the server once first).',
+        );
+      }
+      return db;
+    }
     if (target.schema) await db.exec(`CREATE SCHEMA IF NOT EXISTS ${target.schema}`);
     await db.tx(async () => {
       // One server or CLI command migrates at a time.

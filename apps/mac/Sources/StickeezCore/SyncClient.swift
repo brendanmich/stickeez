@@ -19,7 +19,12 @@ public actor SyncClient {
     private var runner: Task<Void, Never>?
     private var reauth: Task<Void, Never>?
     private var inFlight = Set<String>()
+    /// Account-wide hold (rate limit, quota): no pushes until then.
     private var retryAfter: Date?
+    /// Blobs the server refused for their own reasons, held back on their own so the rest still go.
+    private var itemRetryAfter: [String: Date] = [:]
+    /// Set when a connection reached live, so the next disconnect retries quickly again.
+    private var reachedLive = false
     public private(set) var connection: Connection = .disconnected(nil)
     public private(set) var lastError: String?
 
@@ -64,6 +69,7 @@ public actor SyncClient {
     private func loop() async {
         var attempt = 0
         while !Task.isCancelled {
+            reachedLive = false
             do {
                 try await serve()
                 attempt = 0
@@ -79,6 +85,7 @@ public actor SyncClient {
             if Task.isCancelled { return }
             connection = .disconnected(lastError)
             await onChange()
+            if reachedLive { attempt = 0 } // a working connection dropped: start the backoff over
             attempt += 1
             let base = min(60.0, pow(2.0, Double(min(attempt, 6))))
             try? await Task.sleep(nanoseconds: UInt64((base * Double.random(in: 0.5...1.0)) * 1e9))
@@ -104,19 +111,25 @@ public actor SyncClient {
             switch type {
             case "hello":
                 // Pull only after hello: a new log ID resets the cursor to 0 first.
-                try await engine.hello(logId: msg["logId"] as? String ?? "")
+                try await engine.hello(logId: msg["logId"] as? String ?? "", headSeq: msg["headSeq"] as? Int ?? 0)
                 try await engine.save()
                 try await send(["type": "pull", "after": await engine.cursor])
             case "blobs":
+                let live = (msg["live"] as? Bool) == true
+                // The server sends live blobs only after `caughtUp`; one before it is left to the pull.
+                if live && connection != .live { continue }
                 let data = try JSONSerialization.data(withJSONObject: msg["blobs"] ?? [])
-                for blob in try JSONDecoder().decode([ServerBlob].self, from: data) { try await engine.apply(blob) }
+                for blob in try JSONDecoder().decode([ServerBlob].self, from: data) { try await engine.apply(blob, live: live) }
                 try await engine.save()
-                if (msg["live"] as? Bool) == true { await onChange() } else if connection == .catchingUp {
+                if live { await onChange() } else if connection == .catchingUp {
                     try await send(["type": "pull", "after": await engine.cursor])
                 }
             case "caughtUp":
                 if connection == .catchingUp {
+                    await engine.caughtUp(seq: msg["seq"] as? Int ?? 0)
+                    try await engine.save()
                     connection = .live
+                    reachedLive = true
                     lastError = nil
                     await onChange()
                     await flush()
@@ -130,10 +143,18 @@ public actor SyncClient {
                     await flush() // a compaction snapshot may have been queued
                 }
             case "error":
-                lastError = "\(msg["code"] as? String ?? "error"): \(msg["message"] as? String ?? "")"
+                let code = msg["code"] as? String ?? "error"
+                lastError = "\(code): \(msg["message"] as? String ?? "")"
                 if let id = msg["clientId"] as? String { inFlight.remove(id) }
-                // Keep the blob in the outbox and try again later (quota, rate limit, epoch).
-                retryAfter = Date().addingTimeInterval(msg["code"] as? String == "rate_limited" ? 10 : 300)
+                // Keep the blob in the outbox and try again later. Rate and quota limits hold every
+                // push; anything else (epoch, size) holds just this blob.
+                switch code {
+                case "rate_limited": retryAfter = Date().addingTimeInterval(10)
+                case "quota_exceeded": retryAfter = Date().addingTimeInterval(300)
+                default:
+                    if let id = msg["clientId"] as? String { itemRetryAfter[id] = Date().addingTimeInterval(300) }
+                    else { retryAfter = Date().addingTimeInterval(300) }
+                }
                 await onChange()
             case "revoked":
                 lastError = "This Mac was signed out from another device."
@@ -144,9 +165,11 @@ public actor SyncClient {
     }
 
     private func flush() async {
-        if let retryAfter, retryAfter > Date() { return }
+        let now = Date()
+        if let retryAfter, retryAfter > now { return }
         retryAfter = nil
-        for item in await engine.pending where !inFlight.contains(item.clientId) {
+        itemRetryAfter = itemRetryAfter.filter { $0.value > now }
+        for item in await engine.pending where !inFlight.contains(item.clientId) && itemRetryAfter[item.clientId] == nil {
             var msg: [String: Any] = ["type": "push", "clientId": item.clientId, "docId": item.docId, "kind": item.kind.rawValue, "epoch": item.epoch, "ciphertext": item.ciphertext]
             if let covers = item.coversSeq { msg["coversSeq"] = covers }
             do {

@@ -21,7 +21,12 @@ final class AppModel: ObservableObject {
 
     init() {
         config = try? AgentConfig.load(paths)
-        if let config, (try? secrets.get(.accountKey)) != nil {
+        if let config, let key = AccountSetup(paths: paths, secrets: secrets).unseenRecoveryKey(for: config),
+           (try? secrets.get(.accountKey)) != nil {
+            // Setup stopped before the recovery key was shown (quit, crash): show it now.
+            serverURL = config.serverURL.absoluteString
+            step = .recoveryKey(key)
+        } else if let config, (try? secrets.get(.accountKey)) != nil {
             serverURL = config.serverURL.absoluteString
             step = .done
         } else if let config {
@@ -137,6 +142,7 @@ final class AppModel: ObservableObject {
     }
 
     func recoveryKeyHandled(saved: Bool) {
+        AccountSetup(paths: paths, secrets: secrets).recoveryKeyShown()
         guard var c = config else { return }
         c.recoveryKeyUnsaved = !saved
         try? c.save(paths)

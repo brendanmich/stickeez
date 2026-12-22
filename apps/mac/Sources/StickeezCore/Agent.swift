@@ -43,6 +43,9 @@ public actor Agent {
     private var lastSummary: IngestSummary?
     private var permissions: PermissionDoctor.Report?
     private var observers: [NSObjectProtocol] = []
+    private var permissionRecheck: Task<Void, Never>?
+    /// Whether the last scan ran without the index (a Mac that joined an existing account waits for it).
+    private var waitingForIndex = false
     public nonisolated let statusChanged: @Sendable (AgentStatus) -> Void
 
     public init(paths: Paths, config: AgentConfig, secrets: SecretStore, reader: StickiesReader = StickiesReader(),
@@ -61,21 +64,14 @@ public actor Agent {
     }
 
     public func start() async {
-        await client.setOnChange { [weak self] in await self?.publish() }
+        await client.setOnChange { [weak self] in await self?.syncChanged() }
         await client.start()
-        permissions = PermissionDoctor.check(directory: reader.directory)
-        if permissions?.stickiesData == .ok {
-            let watcher = StickiesWatcher(directory: reader.directory) { [weak self] in
-                Task { await self?.requestScan() }
-            }
-            watcher.start()
-            self.watcher = watcher
-        }
         observeSystem()
-        requestScan()
+        requestScan() // starts the watcher once Stickies is readable
     }
 
     public func stop() async {
+        permissionRecheck?.cancel()
         watcher?.stop()
         await client.stop()
         try? await engine.save()
@@ -98,11 +94,25 @@ public actor Agent {
         scanTask = nil
     }
 
+    /// Something arrived from the server. If it brought the index this Mac was waiting for, the
+    /// notes already in Stickies can now be added.
+    private func syncChanged() async {
+        if waitingForIndex, await engine.hasIndex { requestScan() }
+        await publish()
+    }
+
     private func scanOnce() async {
         if let pausedUntil, pausedUntil > Date() { await publish(); return }
         permissions = PermissionDoctor.check(directory: reader.directory)
-        guard permissions?.stickiesData == .ok else { await publish(); return }
-        guard await engine.hasIndex else { await publish(); return } // wait for the index from the server
+        guard permissions?.stickiesData == .ok else {
+            // Access may be granted at any time in System Settings; nothing else would notice.
+            schedulePermissionRecheck()
+            await publish()
+            return
+        }
+        startWatcher()
+        waitingForIndex = !(await engine.hasIndex)
+        guard !waitingForIndex else { await publish(); return } // wait for the index from the server
         let reader = self.reader
         do {
             let (notes, failures) = try await Task.detached { try reader.scan() }.value
@@ -118,8 +128,32 @@ public actor Agent {
         await publish()
     }
 
+    private func startWatcher() {
+        guard watcher == nil else { return }
+        let watcher = StickiesWatcher(directory: reader.directory) { [weak self] in
+            Task { await self?.requestScan() }
+        }
+        watcher.start()
+        self.watcher = watcher
+    }
+
+    private func schedulePermissionRecheck() {
+        guard permissionRecheck == nil else { return }
+        permissionRecheck = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            await self?.permissionRecheckFired()
+        }
+    }
+
+    private func permissionRecheckFired() {
+        permissionRecheck = nil
+        requestScan()
+    }
+
     public func confirmBulkDeletion() async throws {
-        try await engine.confirmPendingDeletion()
+        let reader = self.reader
+        let present = Set(try await Task.detached { try reader.noteUUIDs() }.value)
+        try await engine.confirmPendingDeletion(present: present)
         try await engine.queueOutgoing()
         try await engine.save()
         await client.kick()

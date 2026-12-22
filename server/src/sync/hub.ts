@@ -3,10 +3,19 @@
 import { CloseCode, type ServerMsg } from '@stickeez/shared';
 import type { WebSocket } from 'ws';
 
-export type Conn = { socket: WebSocket; userId: string; deviceId: string };
+/** `live` turns true once the connection has pulled to the head; only then does it get live blobs. */
+export type Conn = { socket: WebSocket; userId: string; deviceId: string; live: boolean };
+
+/** A client this far behind on reading isn't keeping up; it reconnects and pulls instead. */
+const MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 
 export function send(socket: WebSocket, msg: ServerMsg): void {
-  if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(msg));
+  if (socket.readyState !== socket.OPEN) return;
+  if (socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+    socket.terminate();
+    return;
+  }
+  socket.send(JSON.stringify(msg));
 }
 
 export class Hub {
@@ -41,9 +50,15 @@ export class Hub {
     if (set?.size === 0) this.byUser.delete(conn.userId);
   }
 
-  /** Sends to every connection of the user except `except` (the sender). */
+  /**
+   * Sends to every connection of the user except `except` (the sender). Blobs go only to live
+   * connections: one still catching up gets them from its pull instead. A live blob in the middle
+   * of a paged pull would make the client skip the pages in between.
+   */
   broadcast(userId: string, msg: ServerMsg, except?: Conn): void {
-    for (const conn of this.byUser.get(userId) ?? []) if (conn !== except) send(conn.socket, msg);
+    for (const conn of this.byUser.get(userId) ?? []) {
+      if (conn !== except && (conn.live || msg.type !== 'blobs')) send(conn.socket, msg);
+    }
   }
 
   /** Tells a revoked device's sockets why, then closes them. */

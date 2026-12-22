@@ -108,7 +108,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
 
 function databaseTarget(env: NodeJS.ProcessEnv, dataDir: string): DatabaseTarget {
   const url = env.STICKEEZ_DATABASE_URL || env.DATABASE_URL;
-  if (!url) return { kind: 'sqlite', file: dbPath(dataDir) };
+  if (!url) {
+    // A Heroku dyno's disk is wiped on every restart: SQLite there would lose every account.
+    if (env.DYNO) throw new Error('On Heroku, attach Heroku Postgres (it sets DATABASE_URL). A dyno\'s disk is wiped on restart.');
+    return { kind: 'sqlite', file: dbPath(dataDir) };
+  }
   if (!/^postgres(ql)?:\/\//.test(url)) throw new Error('STICKEEZ_DATABASE_URL must be a postgres:// URL');
   const ssl = env.STICKEEZ_DATABASE_SSL;
   if (ssl !== undefined && ssl !== '' && ssl !== 'off' && ssl !== 'verify' && ssl !== 'no-verify') {

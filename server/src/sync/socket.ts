@@ -103,7 +103,7 @@ class SyncConnection {
     );
     if (this.conn) return;
     clearTimeout(this.authTimer);
-    this.conn = { socket: this.socket, userId: session.user.id, deviceId: session.device.id };
+    this.conn = { socket: this.socket, userId: session.user.id, deviceId: session.device.id, live: false };
     this.ctx.hub.add(this.conn);
     await this.ctx.store.touchDevice(session.device.id);
     send(this.socket, {
@@ -122,10 +122,19 @@ class SyncConnection {
     return { user, device };
   }
 
-  private async pull(session: Session, after: number, limit: number): Promise<void> {
-    const page = await this.ctx.store.forUser(session.user.id).pull(after, limit);
-    send(this.socket, { type: 'blobs', blobs: page.blobs, live: false });
-    if (!page.more) send(this.socket, { type: 'caughtUp', seq: page.headSeq });
+  /**
+   * Serialized with the user's pushes, so no push lands between the last page and going live: it
+   * is either in the page or broadcast to this connection afterwards.
+   */
+  private pull(session: Session, after: number, limit: number): Promise<void> {
+    return this.ctx.hub.serialize(session.user.id, async () => {
+      const page = await this.ctx.store.forUser(session.user.id).pull(after, limit);
+      send(this.socket, { type: 'blobs', blobs: page.blobs, live: false });
+      if (!page.more) {
+        this.conn!.live = true;
+        send(this.socket, { type: 'caughtUp', seq: page.headSeq });
+      }
+    });
   }
 
   private push(session: Session, msg: PushMsg): Promise<void> {

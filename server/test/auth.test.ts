@@ -96,6 +96,11 @@ describe('accounts', () => {
     const ok = await put(mac.accessToken, [recovery]);
     expect(json(ok)).toEqual({ epoch: 1, initialized: true });
     expect((await webLogin()).statusCode).toBe(200);
+
+    // A retry with the same recovery envelope is fine; a different one (a second Mac racing the
+    // first) would make the saved recovery key useless, so it's refused.
+    expect(json(await put(mac.accessToken, [recovery]))).toEqual({ epoch: 1, initialized: false });
+    expect(json(await put(mac.accessToken, [{ kind: 'recovery', envelope: 'BBBB' }])).error.code).toBe('already_initialized');
   });
 });
 

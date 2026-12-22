@@ -52,7 +52,7 @@ function out(json: boolean, value: unknown, text: string): void {
 }
 
 async function withStore<T>(config: Config, fn: (store: Store) => Promise<T>): Promise<T> {
-  const db = await openDatabase(config.database);
+  const db = await openDatabase(config.database, { migrate: false });
   try {
     return await fn(new Store(db, config));
   } finally {
@@ -280,7 +280,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'mark-restored': {
-      const db = await openDatabase(config.database);
+      const db = await openDatabase(config.database, { migrate: false });
       try {
         await markRestored(db);
       } finally {

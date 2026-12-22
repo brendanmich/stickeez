@@ -87,6 +87,34 @@ describe('sync socket', () => {
     phone.close();
   });
 
+  it('sends live blobs only to connections that have pulled to the head', async () => {
+    const mac = await createUser(s, 'alice');
+    const web = await loginWeb(s, 'alice');
+    const m = await Client.connect(s, mac.accessToken);
+    const doc = docId();
+    for (let i = 0; i < 3; i++) await m.push({ docId: doc });
+    for (let i = 0; i < 3; i++) await m.next('ack');
+
+    // The phone pulls one page of three; a push arriving meanwhile must not overtake the rest.
+    const phone = await Client.connect(s, web.accessToken, { live: false });
+    phone.send({ type: 'pull', after: 0, limit: 1 });
+    expect((await phone.next('blobs')).blobs.map((b) => b.seq)).toEqual([1]);
+    await m.push({ docId: doc });
+    await m.next('ack');
+    await settle();
+    expect(phone.messages.filter((x) => x.type === 'blobs')).toHaveLength(0);
+
+    phone.send({ type: 'pull', after: 1 });
+    expect((await phone.next('blobs')).blobs.map((b) => b.seq)).toEqual([2, 3, 4]);
+    expect(await phone.next('caughtUp')).toEqual({ type: 'caughtUp', seq: 4 });
+
+    // Now live.
+    await m.push({ docId: doc });
+    expect((await phone.next('blobs')).blobs.map((b) => b.seq)).toEqual([5]);
+    m.close();
+    phone.close();
+  });
+
   it('compacts a doc when a snapshot covers its earlier blobs', async () => {
     const mac = await createUser(s, 'alice');
     const c = await Client.connect(s, mac.accessToken);

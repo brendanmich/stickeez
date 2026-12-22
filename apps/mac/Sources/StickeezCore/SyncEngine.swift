@@ -177,6 +177,7 @@ public actor SyncEngine {
             } else {
                 try tombstone(gone, index: index, now: now)
                 summary.deleted = gone.count
+                state.pendingDeletion = []
             }
         } else {
             state.pendingDeletion = []
@@ -184,10 +185,12 @@ public actor SyncEngine {
         return summary
     }
 
-    /// The user confirmed a guarded bulk deletion.
-    public func confirmPendingDeletion(now: Date = Date()) throws {
+    /// The user confirmed a guarded bulk deletion. Only notes still missing from Stickies
+    /// (`present` is what is on disk now) are deleted: some may have come back since the prompt.
+    public func confirmPendingDeletion(present: Set<String>, now: Date = Date()) throws {
         guard let index = try doc(indexDocId) else { throw StoreError.notInitialized }
-        try tombstone(state.pendingDeletion, index: index, now: now)
+        let gone = state.pendingDeletion.filter { !present.contains($0) && state.notes[$0]?.deletedAt == nil }
+        try tombstone(gone, index: index, now: now)
         state.pendingDeletion = []
     }
 
@@ -262,8 +265,10 @@ public actor SyncEngine {
 
     /// The server's log identity. A different one means the server lost data or was restored from
     /// a backup: start over from 0 and re-upload everything as snapshots (§7.3 `hello`).
-    public func hello(logId: String) throws {
-        if let known = state.logId, known != logId {
+    /// A log that ends before our cursor was rolled back too (restored without `mark-restored`):
+    /// treat it the same way, or this Mac would wait for sequence numbers already past.
+    public func hello(logId: String, headSeq: Int) throws {
+        if let known = state.logId, known != logId || headSeq < state.cursor {
             state.cursor = 0
             outbox.removeAll()
             for id in Array(state.docs.keys) { state.docs[id] = DocSync() }
@@ -282,14 +287,21 @@ public actor SyncEngine {
 
     public var cursor: Int { state.cursor }
 
+    /// The server says everything up to `seq` has been sent (`caughtUp`).
+    public func caughtUp(seq: Int) {
+        state.cursor = max(state.cursor, seq)
+    }
+
     public enum ApplyResult: Equatable, Sendable { case applied, skipped(String) }
 
     /// Decrypts and merges one blob from the log. Blobs that can't be opened are skipped (and
-    /// reported), so one bad blob can't stall the log.
+    /// reported), so one bad blob can't stall the log. A pulled page moves the cursor; a live blob
+    /// (`live`) moves it only when it is the next one, so a gap is never jumped over and is
+    /// pulled on the next connection instead. Applying a blob twice is harmless.
     @discardableResult
-    public func apply(_ blob: ServerBlob, now: Date = Date()) throws -> ApplyResult {
+    public func apply(_ blob: ServerBlob, live: Bool = false, now: Date = Date()) throws -> ApplyResult {
         defer {
-            state.cursor = max(state.cursor, blob.seq)
+            if !live || blob.seq == state.cursor + 1 { state.cursor = max(state.cursor, blob.seq) }
             state.lastPulledAt = now
         }
         guard blob.epoch == epoch else { return .skipped("epoch \(blob.epoch)") }

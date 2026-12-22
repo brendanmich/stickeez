@@ -31,14 +31,14 @@ export const POSTGRES_URL = process.env.STICKEEZ_TEST_DATABASE_URL;
  * A database that can be opened (and reopened) for one test: a temporary SQLite file, or a fresh
  * Postgres schema. `cleanup` deletes it.
  */
-export function scratchDatabase(): { open: () => Promise<Database>; cleanup: () => Promise<void> } {
+export function scratchDatabase(): { open: (opts?: { migrate?: boolean }) => Promise<Database>; cleanup: () => Promise<void> } {
   if (!POSTGRES_URL) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stickeez-db-'));
     return { open: () => openSqlite(path.join(dir, 'test.db')), cleanup: async () => fs.rmSync(dir, { recursive: true, force: true }) };
   }
   const schema = `t_${randomBytes(8).toString('hex')}`;
   return {
-    open: () => openPostgres({ kind: 'postgres', url: POSTGRES_URL, ssl: 'off', schema }),
+    open: (opts) => openPostgres({ kind: 'postgres', url: POSTGRES_URL, ssl: 'off', schema }, opts),
     cleanup: async () => {
       const client = new pg.Client({ connectionString: POSTGRES_URL });
       await client.connect();
@@ -157,11 +157,12 @@ export class Client {
     return new Client(ws);
   }
 
-  /** Opens, authenticates and waits for `hello`. */
-  static async connect(s: TestServer, token: string): Promise<Client> {
+  /** Opens, authenticates, waits for `hello` and (unless `live: false`) pulls to the head, so it gets live blobs. */
+  static async connect(s: TestServer, token: string, opts: { live?: boolean } = {}): Promise<Client> {
     const c = await Client.open(s.wsUrl);
     c.send({ type: 'auth', token });
     await c.next('hello');
+    if (opts.live !== false) await c.pullAll();
     return c;
   }
 

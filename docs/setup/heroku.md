@@ -16,6 +16,9 @@ You need the [Heroku CLI](https://devcenter.heroku.com/articles/heroku-cli), sig
 ```sh
 APP=my-stickeez                       # any free app name
 heroku create "$APP" --stack container
+# Already created the app (in the dashboard, or without --stack)? Switch it to the container
+# stack instead, or Heroku ignores heroku.yml and the build fails:
+#   heroku stack:set container -a "$APP"
 heroku addons:create heroku-postgresql:essential-0 -a "$APP"
 heroku ps:type web=basic -a "$APP"
 
@@ -26,7 +29,9 @@ heroku config:set -a "$APP" STICKEEZ_PUBLIC_URL="$URL" STICKEEZ_TRUST_PROXY=1
 git push https://git.heroku.com/$APP.git HEAD:main
 ```
 
-Check it: `curl -fsS "$URL/healthz"` prints `"ok":true`.
+Check it: `curl -fsS "$URL/healthz"` prints `"ok":true`. On Heroku the server refuses to start
+without Postgres attached (`heroku addons -a "$APP"` lists it), so it never keeps data on the
+dyno's disk.
 
 > **Custom domain:** set it up (`heroku domains:add`, then DNS) and change `STICKEEZ_PUBLIC_URL`
 > **before** anyone adds a passkey. Passkeys are tied to the domain.
@@ -56,6 +61,9 @@ stickeez user invite          # a single-use invite code for the Mac app
 stickeez user list
 stickeez doctor
 ```
+
+Run them from the same version you deployed. Admin commands never change the database schema; if
+your checkout is newer or older than the server, they stop with a message instead.
 
 The connection is encrypted. Heroku's database certificates don't chain to a public root, so it
 isn't verified (`STICKEEZ_DATABASE_SSL=no-verify`, the default for a remote database).
