@@ -1,7 +1,8 @@
 // The data-access layer. Anything that belongs to a user goes through `UserScope`, whose every
 // query is filtered by that user's ID, so cross-user isolation is enforced here and nowhere else.
-import { ErrorCode } from '@stickeez/shared';
-import type { Blob, BlobKind, DeviceInfo, DeviceKind, Envelope, Quota, QuotaPatch, Role } from '@stickeez/shared';
+import { randomInt } from 'node:crypto';
+import { ErrorCode, PAIRING_MAX_FAILURES, PAIRING_TTL_MS } from '@stickeez/shared';
+import type { Blob, BlobKind, DeviceInfo, DeviceKind, Envelope, PairingState, Quota, QuotaPatch, Role } from '@stickeez/shared';
 import type { Config } from './config.js';
 import { isUniqueViolation, type Database } from './db/database.js';
 import { ApiError, randomId } from './util.js';
@@ -33,6 +34,30 @@ export type DeviceRow = {
   last_seen_at: number | null;
   revoked_at: number | null;
 };
+
+export type PairingRow = {
+  id: string;
+  user_id: string;
+  mac_device_id: string;
+  lookup: number | null;
+  state: 'open' | 'joined' | 'approved' | 'done' | 'failed';
+  failures: number;
+  phone_pub: string | null;
+  join_tag: string | null;
+  phone_name: string | null;
+  claim_hash: string | null;
+  eph_pub: string | null;
+  envelope: string | null;
+  approve_tag: string | null;
+  device_id: string | null;
+  created_at: number;
+  expires_at: number;
+};
+
+/** A pairing's state as clients see it: one that ran out of time reads as expired. */
+export function pairingState(p: PairingRow, now = Date.now()): PairingState {
+  return p.state !== 'done' && p.state !== 'failed' && p.expires_at <= now ? 'expired' : p.state;
+}
 
 export type RefreshRow = {
   id: string;
@@ -261,6 +286,94 @@ export class Store {
     if (!row) return 'unknown';
     if (row.used_at !== null) return 'used';
     return row.expires_at <= now ? 'expired' : 'unknown';
+  }
+
+  // ---- pairing a phone (§8.4). The server relays; it never learns the secret. ----
+
+  /** Opens a pairing for a Mac, with a free 20-bit lookup ID for the typed code. */
+  async startPairing(userId: string, macDeviceId: string, now = Date.now()): Promise<PairingRow> {
+    // Free the lookup IDs of pairings that can no longer be joined, and forget day-old ones.
+    await this.db.run('UPDATE pairings SET lookup = NULL WHERE lookup IS NOT NULL AND expires_at <= ?', [now]);
+    await this.db.run('DELETE FROM pairings WHERE created_at < ?', [now - 86_400_000]);
+    for (let attempt = 0; ; attempt++) {
+      const id = randomId();
+      const lookup = randomInt(0, 1 << 20);
+      try {
+        await this.db.run(
+          "INSERT INTO pairings (id, user_id, mac_device_id, lookup, state, created_at, expires_at) VALUES (?, ?, ?, ?, 'open', ?, ?)",
+          [id, userId, macDeviceId, lookup, now, now + PAIRING_TTL_MS],
+        );
+        return (await this.pairing(id))!;
+      } catch (err) {
+        if (!isUniqueViolation(err) || attempt >= 20) throw err;
+      }
+    }
+  }
+
+  pairing(id: string): Promise<PairingRow | undefined> {
+    return this.db.get<PairingRow>('SELECT * FROM pairings WHERE id = ?', [id]);
+  }
+
+  /** The open pairing a typed code's lookup ID points to. */
+  pairingByLookup(lookup: number, now = Date.now()): Promise<PairingRow | undefined> {
+    return this.db.get<PairingRow>("SELECT * FROM pairings WHERE lookup = ? AND state = 'open' AND expires_at > ?", [lookup, now]);
+  }
+
+  /** A phone joins an open pairing. One phone at a time: false if it isn't open. */
+  async joinPairing(id: string, join: { phonePub: string; tag: string; name: string; claimHash: string }, now = Date.now()): Promise<boolean> {
+    const changed = await this.db.run(
+      `UPDATE pairings SET state = 'joined', phone_pub = ?, join_tag = ?, phone_name = ?, claim_hash = ?
+       WHERE id = ? AND state = 'open' AND expires_at > ?`,
+      [join.phonePub, join.tag, join.name, join.claimHash, id, now],
+    );
+    return changed === 1;
+  }
+
+  /** The Mac verified the phone's tag and wrapped the account key for it. */
+  async approvePairing(id: string, userId: string, approval: { ephPub: string; envelope: string; tag: string }, now = Date.now()): Promise<boolean> {
+    const changed = await this.db.run(
+      `UPDATE pairings SET state = 'approved', eph_pub = ?, envelope = ?, approve_tag = ?
+       WHERE id = ? AND user_id = ? AND state = 'joined' AND expires_at > ?`,
+      [approval.ephPub, approval.envelope, approval.tag, id, userId, now],
+    );
+    return changed === 1;
+  }
+
+  /**
+   * The phone's tag was wrong (it doesn't know the secret). The pairing reopens for another try,
+   * and closes for good after PAIRING_MAX_FAILURES, so the secret can't be guessed online.
+   */
+  rejectPairingJoin(id: string, userId: string, now = Date.now()): Promise<PairingRow | undefined> {
+    return this.tx(async () => {
+      const p = await this.db.get<PairingRow>(`SELECT * FROM pairings WHERE id = ? AND user_id = ?${this.forUpdate}`, [id, userId]);
+      if (!p || p.state !== 'joined' || p.expires_at <= now) return p;
+      const failures = p.failures + 1;
+      const failed = failures >= PAIRING_MAX_FAILURES;
+      await this.db.run(
+        `UPDATE pairings SET failures = ?, state = ?, lookup = ?,
+           phone_pub = NULL, join_tag = NULL, phone_name = NULL, claim_hash = NULL WHERE id = ?`,
+        [failures, failed ? 'failed' : 'open', failed ? null : p.lookup, id],
+      );
+      return this.pairing(id);
+    });
+  }
+
+  cancelPairing(id: string, userId: string): Promise<number> {
+    return this.db.run("UPDATE pairings SET state = 'failed', lookup = NULL WHERE id = ? AND user_id = ? AND state != 'done'", [id, userId]);
+  }
+
+  /**
+   * The phone collects the result with the token it got when joining. Once approved, this creates
+   * its device (once) and ends the pairing.
+   */
+  claimPairing(claimHash: string, now = Date.now()): Promise<{ pairing: PairingRow; device?: DeviceRow } | undefined> {
+    return this.tx(async () => {
+      const p = await this.db.get<PairingRow>(`SELECT * FROM pairings WHERE claim_hash = ?${this.forUpdate}`, [claimHash]);
+      if (!p || p.state !== 'approved' || p.expires_at <= now) return p && { pairing: p };
+      const device = await this.createDevice(p.user_id, { kind: 'web', name: p.phone_name!, agreementPub: p.phone_pub! }, 'active', now);
+      await this.db.run("UPDATE pairings SET state = 'done', lookup = NULL, claim_hash = NULL, device_id = ? WHERE id = ?", [device.id, p.id]);
+      return { pairing: { ...p, state: 'done', device_id: device.id }, device };
+    });
   }
 
   // ---- devices and refresh tokens (looked up by ID while authenticating) ----

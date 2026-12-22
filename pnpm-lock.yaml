@@ -106,6 +106,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@stickeez/crypto':
+        specifier: workspace:*
+        version: link:../packages/crypto
       '@types/better-sqlite3':
         specifier: ^9.6.0
         version: 9.6.0

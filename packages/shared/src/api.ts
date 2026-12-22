@@ -84,3 +84,32 @@ export const QuotaPatch = z.object({
 });
 export type QuotaPatch = z.infer<typeof QuotaPatch>;
 export type Quota = { maxBytes: number; maxBlobs: number; maxBlobBytes: number; maxDevices: number; pushPerMinute: number };
+
+// ---- pairing a phone with a Mac (§8.4; crypto spec §5) ----
+
+/** How long a pairing stays open, and how many wrong secrets it takes before it closes. */
+export const PAIRING_TTL_MS = 10 * 60_000;
+export const PAIRING_MAX_FAILURES = 5;
+
+export type PairingStartRes = { pairingId: string; lookup: number; expiresAt: number };
+export const PairingResolveReq = z.object({ lookup: z.number().int().min(0).max(0xfffff) });
+export const PairingJoinReq = z.object({
+  phonePub: B64url.length(87), // 65 bytes
+  tag: B64url.length(43), // 32 bytes
+  name: z.string().trim().min(1).max(64),
+});
+export type PairingJoinRes = { claimToken: string };
+export const PairingApproveReq = z.object({
+  ephPub: B64url.length(87),
+  envelope: B64url.min(2).max(1024),
+  tag: B64url.length(43),
+});
+export const PairingClaimReq = z.object({ claimToken: z.string().min(1).max(64) });
+export type PairingState = 'open' | 'joined' | 'approved' | 'done' | 'failed' | 'expired';
+/** What the Mac sees while it waits for a phone. */
+export type PairingStatusRes = { state: PairingState; phonePub?: string; tag?: string; name?: string; expiresAt: number };
+/** What the phone gets: keep waiting, the Mac's approval with a session, or a refusal. */
+export type PairingClaimRes =
+  | { state: 'waiting' }
+  | { state: 'approved'; ephPub: string; envelope: string; tag: string; session: SessionRes }
+  | { state: 'refused' };

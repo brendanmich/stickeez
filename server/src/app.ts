@@ -10,6 +10,7 @@ import { authRoutes } from './http/auth-routes.js';
 import { pageRoutes } from './http/page-routes.js';
 import { installPlumbing, setSecurityHeaders } from './http/plumbing.js';
 import { ErrorCode } from '@stickeez/shared';
+import { pairingRoutes } from './http/pairing-routes.js';
 import { userRoutes } from './http/user-routes.js';
 import { syncRoutes } from './sync/socket.js';
 
@@ -54,6 +55,7 @@ export async function buildApp(
 
   pageRoutes(app, ctx);
   authRoutes(app, ctx);
+  await app.register(async (scoped) => pairingRoutes(scoped, ctx));
   await app.register(async (scoped) => userRoutes(scoped, ctx));
   await app.register(async (scoped) => adminRoutes(scoped, ctx));
   await app.register(async (scoped) => syncRoutes(scoped, ctx));

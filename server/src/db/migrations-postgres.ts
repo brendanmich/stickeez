@@ -139,4 +139,28 @@ export const postgresMigrations: string[] = [
     created_at  BIGINT NOT NULL
   );
   `,
+  // Pairing a phone with a Mac (§8.4). Rows are short-lived; `lookup` is the typed code's 20-bit
+  // ID, held only while the pairing can still be joined.
+  `
+  CREATE TABLE pairings (
+    id            TEXT PRIMARY KEY,
+    user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mac_device_id TEXT NOT NULL,
+    lookup        INTEGER,
+    state         TEXT NOT NULL CHECK (state IN ('open', 'joined', 'approved', 'done', 'failed')),
+    failures      INTEGER NOT NULL DEFAULT 0,
+    phone_pub     TEXT,
+    join_tag      TEXT,
+    phone_name    TEXT,
+    claim_hash    TEXT,
+    eph_pub       TEXT,
+    envelope      TEXT,
+    approve_tag   TEXT,
+    device_id     TEXT,
+    created_at    BIGINT NOT NULL,
+    expires_at    BIGINT NOT NULL
+  );
+  CREATE UNIQUE INDEX pairings_lookup ON pairings(lookup) WHERE lookup IS NOT NULL;
+  CREATE INDEX pairings_user ON pairings(user_id);
+  `,
 ];
