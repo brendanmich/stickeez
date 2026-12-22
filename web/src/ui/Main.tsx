@@ -68,7 +68,7 @@ export function Main({ sync, onSignedOut, onSessionEnded }: Props) {
           }}
         />
       ) : (
-        <Pager notes={notes} current={current} onChange={setCurrent} />
+        <Pager sync={sync} notes={notes} current={current} onChange={setCurrent} />
       )}
     </div>
   );

@@ -89,3 +89,6 @@ jobs:
         run: |
           (cd e2e && npx playwright install chromium)
           (cd e2e && npx tsx --conditions=source phase3.ts)
+      - name: End to end, editing (phone edits into a temporary Stickies folder, and back)
+        timeout-minutes: 10
+        run: (cd e2e && npx tsx --conditions=source phase4.ts)

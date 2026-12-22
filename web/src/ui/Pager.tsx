@@ -1,11 +1,18 @@
-// One full-width page per note, swiped horizontally with scroll-snap (plan §5.2). Only the current
-// page and its neighbours render their text.
-import { useLayoutEffect, useRef } from 'react';
+// One full-width page per note, swiped horizontally with scroll-snap (plan §5.2). The current page
+// is an editor; its neighbours render their text. While editing, swiping is off (plan §5.2
+// gesture rule): ‹ › still move between notes.
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { Note } from '../lib/notes.js';
+import type { Sync } from '../lib/sync.js';
+import { NoteEditor } from './NoteEditor.js';
 import { NoteBody, noteBackground } from './NoteView.js';
 
-export function Pager({ notes, current, onChange }: { notes: Note[]; current: number; onChange: (i: number) => void }) {
+type Props = { sync: Sync; notes: Note[]; current: number; onChange: (i: number) => void };
+
+export function Pager({ sync, notes, current, onChange }: Props) {
   const strip = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState(false);
+  const onEditing = useCallback((e: boolean) => setEditing(e), []);
   const settling = useRef(false);
   /** The page the user scrolled to: `current` changing to it must not move the strip again. None
    * yet, so the first render (opening a note from the grid) scrolls to `current`. */
@@ -39,10 +46,21 @@ export function Pager({ notes, current, onChange }: { notes: Note[]; current: nu
 
   return (
     <div className="pager">
-      <div className="strip" ref={strip} onScroll={onScroll}>
+      <div className={editing ? 'strip editing' : 'strip'} ref={strip} onScroll={onScroll}>
         {notes.map((n, i) => (
           <section key={n.noteId} className="page-note" style={{ background: noteBackground(n) }} aria-label={`Note ${i + 1} of ${notes.length}`}>
-            {Math.abs(i - current) <= 1 ? <NoteBody note={n} /> : null}
+            {i === current ? (
+              <NoteEditor
+                key={n.docId}
+                sync={sync}
+                note={n}
+                onEditing={onEditing}
+                onPrev={current > 0 ? () => go(current - 1) : undefined}
+                onNext={current < notes.length - 1 ? () => go(current + 1) : undefined}
+              />
+            ) : Math.abs(i - current) <= 1 ? (
+              <NoteBody note={n} />
+            ) : null}
           </section>
         ))}
       </div>

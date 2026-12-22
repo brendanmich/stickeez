@@ -939,6 +939,24 @@ persistence, passkey PRF in standalone mode, camera QR scanning, reconnect after
 quit appear in Stickies when it relaunches, and Mac edits made in the meantime are preserved
 (three-way merge).
 
+*Done (2026-12-22) against a temporary Stickies folder: `e2e/phase4.ts` runs the real server, a
+real Mac agent with a simulated Stickies app and a headless phone, and checks phone → file,
+file → open editor, concurrent typing converging, bold from the phone, nothing written while
+Stickies runs, and edits on both sides while the agent was quit. Deviations:
+- The bridge is three-way against `FileBase`, what the file holds at `bridgeHeads`, not just the
+  doc at those heads. That keeps the Mac's own writes from coming back as edits, and keeps phone
+  formatting that a text-only Accessibility write couldn't carry.
+- The editor is our own ProseMirror binding, not `@automerge/prosemirror`: that library stores
+  paragraphs as block markers, while the Mac keeps plain text with "\n". The editor can't format
+  a line break, so a line break's formatting is left as the doc has it.
+- While editing, the toolbar carries ‹ › and Done, since the keyboard covers the pager.
+- The phone no longer clears its notes when the server's log is reset; it keeps them and its
+  unsent edits, and reads the log again.
+- Not yet: the phone showing formatting as "pending on Mac", and notes with attachments are only
+  edited through Accessibility (file writes skip them).
+Still to do on a real Mac (ADR 0002 follow-ups): Accessibility edits into the real Stickies, the
+idle quit → write → relaunch cycle, and the save delay for real keystrokes.*
+
 ### Phase 5: Lifecycle, key management and hardening
 
 - Create, delete and recolor from the phone, Recently Deleted, bulk-delete guard, purge.

@@ -365,3 +365,55 @@ textarea {
 .tile .muted {
   color: rgba(0, 0, 0, 0.5);
 }
+
+/* ---- editing (Phase 4) ---- */
+.strip.editing {
+  overflow-x: hidden;
+}
+.note-editor .ProseMirror {
+  min-height: 60vh;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.note-editor p {
+  margin: 0;
+}
+.toolbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.4rem calc(var(--safe-right) + 0.75rem) 0.4rem calc(var(--safe-left) + 0.75rem);
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.toolbar button {
+  width: 2.75rem;
+  margin: 0;
+  padding: 0;
+  font-family: var(--note-font);
+}
+.toolbar button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.toolbar button.done {
+  width: auto;
+  padding: 0 0.9rem;
+  margin-left: auto;
+  font-family: inherit;
+  font-weight: 600;
+  color: var(--accent);
+}
+.toolbar button.nav {
+  font-family: inherit;
+  font-size: 1.5rem;
+  line-height: 1;
+}

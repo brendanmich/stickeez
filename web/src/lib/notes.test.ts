@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { A } from './automerge.js';
 import { notesFrom, spans, title, type Note } from './notes.js';
+import { loadAutomergeInNode } from './test-wasm.js';
 
 const note = (text: string, marks: Note['marks'] = [], baseFontSize = 12): Note => ({
   noteId: 'n',
@@ -43,13 +44,7 @@ describe('spans', () => {
 });
 
 describe('notesFrom', () => {
-  beforeAll(async () => {
-    // Node: the slim build needs its WASM handed over as bytes.
-    const fs = await import('node:fs');
-    const { createRequire } = await import('node:module');
-    const wasm = createRequire(import.meta.url).resolve('@automerge/automerge/automerge.wasm');
-    await A.initializeWasm(fs.readFileSync(wasm));
-  });
+  beforeAll(loadAutomergeInNode);
 
   it("lists live notes in the Mac's order, skipping deleted ones and docs not yet pulled", () => {
     const index = A.from<any>({

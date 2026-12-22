@@ -24,7 +24,15 @@ export type Account = {
 export type Status = 'connecting' | 'catchingUp' | 'live' | 'offline' | 'signedOut';
 
 type OutboxItem = { clientId: string; docId: string; kind: 'changes'; epoch: number; ciphertext: string };
-type SyncState = { logId?: string; cursor: number };
+type SyncState = {
+  logId?: string;
+  cursor: number;
+  /** Docs edited here and not yet queued to send: the heads before the first unsent edit. */
+  unsent?: Record<string, string[]>;
+};
+
+/** Local edits are sent this long after the last one, so typing goes out in a few blobs, not one per key. */
+const SEND_DELAY = 500;
 
 export class Sync {
   readonly docs = new Map<string, A.Doc<any>>();
@@ -49,6 +57,7 @@ export class Sync {
   private hiddenAt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private reauthTimer: ReturnType<typeof setTimeout> | undefined;
+  private sendTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(readonly account: Account) {}
 
@@ -78,6 +87,52 @@ export class Sync {
     if (damaged) this.state.cursor = 0;
     this.outbox = (await idb.get<OutboxItem[]>('kv', 'outbox')) ?? [];
     this.changed();
+    // Edits made before the app was closed, saved but not yet queued.
+    if (Object.keys(this.state.unsent ?? {}).length) this.scheduleSend(0);
+  }
+
+  /**
+   * A local edit (plan §5.3): applies `fn` to doc `docId` now, and sends the change shortly. The
+   * doc is saved on this phone with the send, and the change survives the app being closed.
+   */
+  edit(docId: string, fn: (d: any) => void): void {
+    const doc = this.docs.get(docId);
+    if (!doc || this.stopped) return;
+    const before = A.getHeads(doc);
+    const next = A.change(doc, fn);
+    if (A.getHeads(next).join() === before.join()) return;
+    this.state.unsent ??= {};
+    this.state.unsent[docId] ??= before;
+    this.docs.set(docId, next);
+    this.dirty.add(docId);
+    this.changed();
+    this.scheduleSend(SEND_DELAY);
+  }
+
+  private scheduleSend(delay: number) {
+    clearTimeout(this.sendTimer);
+    this.sendTimer = setTimeout(() => {
+      this.queue = this.queue.then(() => this.sendEdits()).catch(() => {});
+    }, delay);
+  }
+
+  /** Queues every doc's unsent edits as encrypted blobs, and sends them if connected. */
+  private async sendEdits(): Promise<void> {
+    if (this.stopped) return;
+    const unsent = this.state.unsent ?? {};
+    const first = this.outbox.length;
+    for (const [docId, heads] of Object.entries(unsent)) {
+      const doc = this.docs.get(docId);
+      if (doc) await this.enqueue(docId, A.saveSince(doc, heads));
+    }
+    this.state.unsent = {};
+    await this.persist();
+    if (this.status === 'live') for (const o of this.outbox.slice(first)) this.send({ type: 'push', ...o });
+  }
+
+  /** Sends what's waiting right away (the app is going to the background). */
+  sendNow(): void {
+    if (Object.keys(this.state.unsent ?? {}).length) this.scheduleSend(0);
   }
 
   start(): void {
@@ -93,6 +148,7 @@ export class Sync {
     this.generation++;
     clearTimeout(this.reconnectTimer);
     clearTimeout(this.reauthTimer);
+    clearTimeout(this.sendTimer);
     document.removeEventListener('visibilitychange', this.onVisible);
     window.removeEventListener('online', this.onVisible);
     this.ws?.close();
@@ -107,6 +163,7 @@ export class Sync {
     if (this.stopped) return;
     if (document.visibilityState === 'hidden') {
       this.hiddenAt = Date.now();
+      this.sendNow();
       return;
     }
     const stale = this.hiddenAt && Date.now() - this.hiddenAt > 20_000;
@@ -205,8 +262,8 @@ export class Sync {
           return this.setStatus('signedOut', 'Signed in as a different device');
         }
         // A different log, or one that ends before our cursor: the server lost or restored data.
-        // This phone keeps nothing the Mac doesn't have, so it simply reads everything again.
-        if (this.state.logId && (this.state.logId !== msg.logId || msg.headSeq < this.state.cursor)) await this.reset();
+        // Read everything again; what's here merges with it, and edits not yet sent still go.
+        if (this.state.logId && (this.state.logId !== msg.logId || msg.headSeq < this.state.cursor)) this.state.cursor = 0;
         this.state.logId = msg.logId;
         await this.persist();
         this.send({ type: 'pull', after: this.state.cursor });
@@ -270,16 +327,6 @@ export class Sync {
     await idb.putMany('docs', ids.map((id) => [id, A.save(this.docs.get(id)!)]));
     for (const id of ids) this.dirty.delete(id); // only once they're written
     await idb.put('kv', 'sync', this.state);
-  }
-
-  private async reset(): Promise<void> {
-    this.docs.clear();
-    this.dirty.clear();
-    this.outbox = [];
-    this.state = { cursor: 0 };
-    await idb.clear('docs');
-    await idb.put('kv', 'outbox', []);
-    this.changed();
   }
 
   /** Adds this phone to the index doc's trusted devices (plan §8.4 step 5), once. */

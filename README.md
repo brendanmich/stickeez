@@ -2,16 +2,16 @@
 
 Sync macOS Stickies to your iPhone, end-to-end encrypted, through a server you host yourself.
 
-**Status:** early development. The server, the Mac app (Stickies → server) and a read-only phone
-app (pairing, passkeys, live notes) work; editing on the phone is next. See [the implementation plan](docs/IMPLEMENTATION_PLAN.md)
+**Status:** early development. The server, the Mac app and the phone app (pairing, passkeys,
+live notes, editing both ways) work. Next: creating, deleting and recoloring notes from the
+phone, key rotation, and the v1 release. See [the implementation plan](docs/IMPLEMENTATION_PLAN.md)
 and the [decision records](docs/adr/).
 
 ## How it works
 
 - A small **Mac app** watches your Stickies and syncs them. It is built from source on your Mac;
   no Apple Developer account is needed.
-- A **phone app** (a web app you add to your Home Screen) shows your notes. Editing on the phone
-  comes next.
+- A **phone app** (a web app you add to your Home Screen) shows and edits your notes.
 - A **server** you run relays encrypted changes between them. It never sees your notes: they are
   encrypted on your devices with keys the server doesn't have.
 

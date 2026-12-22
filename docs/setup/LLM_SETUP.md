@@ -89,6 +89,8 @@ Requirements: macOS 14 or later. No Apple Developer account is needed.
    > invite code) or **Sign in**; then **save the recovery key** in your password manager (you can
    > skip this, but without it a lost Mac can mean lost notes); then turn on **Full Disk Access**
    > for Stickeez when asked, and click **Finish**. Tell me when you see "Synced".
+   > Optional: also turn on **Accessibility** for Stickeez (same window), so edits from your phone
+   > appear in notes while Stickies is open; without it they wait until Stickies is closed.
 4. Verify: `~/Applications/Stickeez.app/Contents/MacOS/Stickeez doctor --json`. Everything must be
    `ok`. Fix any failures with the table below.
 5. **Acceptance check:**
