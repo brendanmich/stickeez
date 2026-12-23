@@ -5,10 +5,23 @@ import Foundation
 import StickiesBridge
 
 public struct WriteBack: Sendable {
+    /// Why an edit waits for Stickies to close, for the menu.
+    public enum WaitReason: String, Codable, Sendable, Comparable {
+        /// Formatting can't be typed in, only written to the file.
+        case formatting
+        /// Typing text into an open Stickies needs Accessibility.
+        case accessibility
+        /// The note's window couldn't be found in Stickies.
+        case window
+
+        public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+    }
+
     public struct Result: Equatable, Sendable {
         public var written = 0
         /// Edits that need Stickies closed (formatting, or text without Accessibility).
         public var waiting = 0
+        public var reasons: Set<WaitReason> = []
         /// Edits that will be tried again shortly (the user is typing in that note, or it has
         /// unsaved changes).
         public var deferred = 0
@@ -74,7 +87,8 @@ public struct WriteBack: Sendable {
             result.written += 1
             log("wrote \(short(plan.uuid)) to its file")
         } catch WriteError.stickiesRunning {
-            result.waiting += 1
+            // It opened just now: try again shortly, as an edit into the open Stickies.
+            result.deferred += 1
         } catch WriteError.hasAttachments {
             result.failed += 1
             log("skipped \(short(plan.uuid)): it has attachments")
@@ -85,7 +99,8 @@ public struct WriteBack: Sendable {
     }
 
     private func writeWhileRunning(_ plan: WritePlan, engine: SyncEngine, into result: inout Result) async {
-        guard plan.textChanged, app.isReal else { waitForClose(plan, into: &result); return }
+        guard plan.textChanged else { waitForClose(plan, .formatting, into: &result); return }
+        guard app.isReal else { waitForClose(plan, nil, into: &result); return }
         let outcome = StickiesAccessibility().replaceText(
             uuid: plan.uuid, frame: plan.window, current: plan.base.content.text, target: plan.target.text)
         switch outcome {
@@ -97,7 +112,11 @@ public struct WriteBack: Sendable {
             result.written += 1
             log("typed into \(short(plan.uuid)) in Stickies")
         case let .deferred(why):
-            if why == "no Accessibility permission" || why == "window not found" { waitForClose(plan, into: &result) } else { result.deferred += 1 }
+            switch why {
+            case "no Accessibility permission": waitForClose(plan, .accessibility, into: &result)
+            case "window not found": waitForClose(plan, .window, into: &result)
+            default: result.deferred += 1
+            }
         case let .failed(why):
             result.failed += 1
             log("couldn't type into \(short(plan.uuid)): \(why)")
@@ -106,12 +125,13 @@ public struct WriteBack: Sendable {
 
     /// The edit can only be written with Stickies closed. Unless it never can be: a note with
     /// attachments isn't written at all, so nothing should wait (or quit Stickies) for it.
-    private func waitForClose(_ plan: WritePlan, into result: inout Result) {
+    private func waitForClose(_ plan: WritePlan, _ reason: WaitReason?, into result: inout Result) {
         if files.hasAttachments(uuid: plan.uuid) {
             result.failed += 1
             log("skipped \(short(plan.uuid)): it has attachments")
         } else {
             result.waiting += 1
+            if let reason { result.reasons.insert(reason) }
         }
     }
 

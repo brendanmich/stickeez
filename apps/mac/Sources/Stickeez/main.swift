@@ -53,6 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         center.addObserver(forName: CLI.quitNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.model.quit() }
         }
+        center.addObserver(forName: CLI.scanNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.model.syncNow() }
+        }
         center.addObserver(forName: showNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.showMainWindow() }
         }

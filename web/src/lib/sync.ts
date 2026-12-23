@@ -152,6 +152,29 @@ export class Sync {
     if (Object.keys(this.state.unsent ?? {}).length) this.scheduleSend(0);
   }
 
+  /**
+   * Pull to refresh: send what's waiting and start a fresh connection, which pulls anything this
+   * phone missed. Resolves once that's done, or failed, or after 10 s.
+   */
+  async refresh(): Promise<void> {
+    if (this.stopped || this.status === 'signedOut') return;
+    this.sendNow();
+    clearTimeout(this.reconnectTimer);
+    this.attempt = 0;
+    void this.connect();
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        unsubscribe();
+        resolve();
+      };
+      const timer = setTimeout(done, 10_000);
+      const unsubscribe = this.subscribe(() => {
+        if (this.status === 'live' || this.status === 'offline' || this.status === 'signedOut') done();
+      });
+    });
+  }
+
   start(): void {
     this.stopped = false;
     this.connect();
@@ -230,7 +253,7 @@ export class Sync {
     ws.onmessage = (ev) => {
       if (!current()) return;
       // Strictly in order: each message may depend on the previous one's state.
-      this.queue = this.queue.then(() => (current() ? this.onMessage(JSON.parse(String(ev.data)) as ServerMsg) : undefined)).catch((err) => {
+      this.queue = this.queue.then(() => (current() ? this.onMessage(JSON.parse(String(ev.data)) as ServerMsg, current) : undefined)).catch((err) => {
         this.error = String(err);
         ws.close();
       });
@@ -271,7 +294,9 @@ export class Sync {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
-  private async onMessage(msg: ServerMsg): Promise<void> {
+  /** `current`: whether the socket this came from is still the one in use. A newer one may have
+   *  replaced it while this awaited (pull to sync): then this saves what it has and stops there. */
+  private async onMessage(msg: ServerMsg, current: () => boolean = () => true): Promise<void> {
     if (this.stopped) return;
     switch (msg.type) {
       case 'hello':
@@ -291,6 +316,7 @@ export class Sync {
         }
         this.state.logId = msg.logId;
         await this.persist();
+        if (!current()) return;
         this.send({ type: 'pull', after: this.state.cursor });
         return;
       case 'blobs': {
@@ -298,6 +324,7 @@ export class Sync {
         for (const b of msg.blobs) await this.apply(b, msg.live);
         await this.persist();
         this.changed();
+        if (!current()) return;
         if (!msg.live && this.status === 'catchingUp') this.send({ type: 'pull', after: this.state.cursor });
         return;
       }
@@ -305,9 +332,11 @@ export class Sync {
         if (this.status !== 'catchingUp') return;
         this.state.cursor = Math.max(this.state.cursor, msg.seq);
         await this.persist();
+        if (!current()) return;
         this.attempt = 0;
         this.setStatus('live');
         await this.registerDevice();
+        if (!current()) return;
         this.flush();
         return;
       case 'ack':

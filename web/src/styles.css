@@ -297,6 +297,8 @@ textarea {
   scroll-snap-align: center;
   scroll-snap-stop: always;
   overflow-y: auto;
+  /* No bounce at the top: pulling down there is pull to sync. */
+  overscroll-behavior-y: none;
   margin: 0;
   padding: 1.25rem 1.25rem 2rem;
   color: var(--note-text);
@@ -340,6 +342,7 @@ textarea {
 .grid {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior-y: none;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
   gap: 0.75rem;
@@ -422,4 +425,53 @@ textarea {
   font-family: inherit;
   font-size: 1.5rem;
   line-height: 1;
+}
+
+/* Pull to sync (PullToRefresh.tsx). */
+.ptr {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ptr-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ptr-label {
+  flex: none;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.ptr:not(.pulling) .ptr-label {
+  transition: height 0.2s ease, opacity 0.2s ease;
+}
+.ptr-label > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.spinner {
+  width: 0.9em;
+  height: 0.9em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
 }

@@ -17,12 +17,19 @@ struct MenuContent: View {
             Button("Confirm Deleting \(Words.count(model.status!.pendingBulkDeletion, "Note"))…") { model.confirmBulkDeletion() }
         }
         if model.config?.recoveryKeyUnsaved == true { Text("⚠︎ Recovery key not saved") }
-        if let waiting = model.status?.waitingForStickies, waiting > 0 {
+        if model.status?.dryRun == true {
+            Text("Dry run: nothing is written into Stickies")
+            if let waiting = model.status?.waitingForStickies, waiting > 0 { Text("\(Words.count(waiting, "change")) not written") }
+        } else if let waiting = model.status?.waitingForStickies, waiting > 0 {
             Text("\(Words.count(waiting, "change")) waiting for Stickies to close")
+            ForEach(model.status?.waitingReasons ?? [], id: \.self) { Text(Words.waitReason($0)) }
+            if model.status?.waitingReasons?.contains("accessibility") == true {
+                Button("Turn On Accessibility…") { openAccessibility() }
+            }
+            Text("They're written after 5 minutes away from your Mac, or now:")
             Button("Apply Now") { model.applyWaitingNow() }
                 .help("Quits Stickies, writes the changes, and opens Stickies again.")
         }
-        if model.status?.dryRun == true { Text("Dry run: nothing is written into Stickies") }
         Divider()
         if model.isSetUp {
             Button("Sync Now") { model.syncNow() }
@@ -56,6 +63,16 @@ struct MenuContent: View {
 
 /// Shared wording (docs/STYLEGUIDE.md): the same status labels, counts and times as the phone app.
 enum Words {
+    /// Why an edit waits for Stickies to close (WriteBack.WaitReason).
+    static func waitReason(_ reason: String) -> String {
+        switch reason {
+        case "formatting": return "Formatting can only be written while Stickies is closed."
+        case "accessibility": return "To write text while Stickies is open, turn on Stickeez in System Settings → Privacy & Security → Accessibility."
+        case "window": return "Stickeez couldn't find the note's window in Stickies."
+        default: return reason
+        }
+    }
+
     static func status(_ state: String) -> String {
         switch state {
         case "live": "Synced"

@@ -10,6 +10,8 @@ enum CLI {
         "launch", "quit-running", "register-login-item", "unregister-login-item", "dry-run", "dev", "help", "--help",
     ]
     static let quitNotification = Notification.Name("org.stickeez.quit")
+    /// Asks the running agent to scan now, so a changed setting takes effect straight away.
+    static let scanNotification = Notification.Name("org.stickeez.scan")
 
     static func run(_ args: [String]) async -> Int32 {
         let json = args.contains("--json")
@@ -56,6 +58,9 @@ enum CLI {
             case nil: break
             default: print("usage: Stickeez dry-run [on|off]"); return 2
             }
+            if args.count > 1 {
+                DistributedNotificationCenter.default().postNotificationName(scanNotification, object: nil, deliverImmediately: true)
+            }
             print(WriteBack.isDryRun(paths) ? "Dry run is on: nothing is written into Stickies." : "Dry run is off.")
             return 0
         case "dev":
@@ -96,7 +101,15 @@ enum CLI {
             status.detail = "Last seen \(status.updatedAt)"
         }
         let pushed = status.lastPushedAt.map { "\(Int(-$0.timeIntervalSinceNow)) s ago" } ?? "never"
-        output(status, json: json, text: "\(status.state)\(status.detail.map { ": \($0)" } ?? "")\nnotes: \(status.notes), queued: \(status.outbox), last pushed: \(pushed)")
+        var text = "\(status.state)\(status.detail.map { ": \($0)" } ?? "")\nnotes: \(status.notes), queued: \(status.outbox), last pushed: \(pushed)"
+        if status.dryRun == true {
+            let waiting = status.waitingForStickies ?? 0
+            text += "\ndry run: on" + (waiting > 0 ? ", \(waiting) not written" : "")
+        } else if let waiting = status.waitingForStickies, waiting > 0 {
+            let why = status.waitingReasons.map { " (\($0.joined(separator: ", ")))" } ?? ""
+            text += "\nwaiting for Stickies to close: \(waiting)\(why)"
+        }
+        output(status, json: json, text: text)
         return status.state == "notRunning" ? 1 : 0
     }
 

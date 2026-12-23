@@ -1,6 +1,6 @@
 // The notes (plan §5.2): a pager with one page per note in the Mac's order, an overview grid, and
-// settings. The open note is edited in place (Phase 4).
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+// settings. The open note is edited in place (Phase 4). Pulling down on either syncs now.
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { signOut } from '../lib/account.js';
 import { authed } from '../lib/api.js';
 import { notesFrom, title, type Note } from '../lib/notes.js';
@@ -8,6 +8,7 @@ import type { Sync } from '../lib/sync.js';
 import { count, statusLabel } from '../lib/words.js';
 import { NoteBody, noteBackground } from './NoteView.js';
 import { Pager } from './Pager.js';
+import { PullToRefresh } from './PullToRefresh.js';
 import { Settings, type DeviceSummary } from './Settings.js';
 
 type View = 'pager' | 'grid' | 'settings';
@@ -33,6 +34,7 @@ export function Main({ sync, onSignedOut, onSessionEnded }: Props) {
   lastIndex.current = current;
   const setCurrent = (i: number) => setCurrentId(notes[i]?.noteId);
   const devices = useDevices(sync.status);
+  const refresh = useCallback(() => sync.refresh(), [sync]);
 
   useEffect(() => {
     if (sync.status !== 'signedOut') return;
@@ -60,19 +62,21 @@ export function Main({ sync, onSignedOut, onSessionEnded }: Props) {
         </button>
       </header>
       <MacBanner devices={devices} />
-      {!notes.length ? (
-        <div className="center muted">{sync.status === 'live' ? 'No notes yet. Notes you write in Stickies on your Mac show up here.' : 'Getting your notes…'}</div>
-      ) : view === 'grid' ? (
-        <Grid
-          notes={notes}
-          onOpen={(i) => {
-            setCurrent(i);
-            setView('pager');
-          }}
-        />
-      ) : (
-        <Pager sync={sync} notes={notes} current={current} onChange={setCurrent} />
-      )}
+      <PullToRefresh onRefresh={refresh}>
+        {!notes.length ? (
+          <div className="center muted">{sync.status === 'live' ? 'No notes yet. Notes you write in Stickies on your Mac show up here.' : 'Getting your notes…'}</div>
+        ) : view === 'grid' ? (
+          <Grid
+            notes={notes}
+            onOpen={(i) => {
+              setCurrent(i);
+              setView('pager');
+            }}
+          />
+        ) : (
+          <Pager sync={sync} notes={notes} current={current} onChange={setCurrent} />
+        )}
+      </PullToRefresh>
     </div>
   );
 }

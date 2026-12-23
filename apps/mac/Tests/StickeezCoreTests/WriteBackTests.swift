@@ -213,6 +213,18 @@ func phoneEdit(_ account: Account, _ engine: SyncEngine, _ uuid: String, seq: In
         #expect(try await engine.noteText(uuid: "A") == "Buy milk\nBuy eggs")
     }
 
+    @Test func formattingWaitsAndSaysWhy() async throws {
+        let folder = try StickiesFolder()
+        let (engine, writeBack, _) = try await setUp(folder, ["A": "one"])
+        _ = try await engine.apply(try await phoneEdit(account, engine, "A", seq: 1) { doc, obj in
+            try doc.mark(obj: obj, start: 0, end: 3, expand: .after, name: "bold", value: .Boolean(true))
+        })
+        await folder.app.launchInBackground()
+        let r = try await writeBack.run(engine: engine)
+        #expect(r.waiting == 1 && r.reasons == [.formatting])
+        _ = await folder.app.quit(timeout: 1)
+    }
+
     @Test func aNoteWithAttachmentsNeverWaits() async throws {
         let folder = try StickiesFolder()
         let (engine, writeBack, _) = try await setUp(folder, ["A": "one"])

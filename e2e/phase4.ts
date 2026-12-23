@@ -6,6 +6,7 @@
 //   4. Bold from the phone's toolbar is written into the file.
 //   5. While Stickies runs, nothing is written; once it quits, the waiting edit is.
 //   6. Edits made on the phone while the agent was quit, and in Stickies meanwhile, are both kept.
+//   7. Pulling down on a note, or on the notes grid, syncs now; a sideways swipe doesn't.
 //   tsx phase4.ts        (builds web/ and the agent first; needs `npx playwright install chromium`)
 import { chromium, type Page } from 'playwright';
 import { Mac, PHONE, T, fail, ok, pageText, pairPhone, phone, run, shot, shows, startServer, waitFor } from './harness.js';
@@ -15,6 +16,17 @@ async function typeAt(page: Page, line: number, text: string) {
   await page.locator('.ProseMirror p').nth(line).click();
   await page.keyboard.press('End');
   await page.keyboard.type(text);
+}
+
+/** A one-finger drag from (x, y) by (dx, dy), as touch events. */
+async function drag(page: Page, x: number, y: number, dx: number, dy: number, during?: () => Promise<void>) {
+  const cdp = await page.context().newCDPSession(page);
+  const at = (f: number) => [{ x: x + dx * f, y: y + dy * f }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+  for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i / 10) });
+  await during?.();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
 }
 
 /** The open note's text, one line per paragraph (innerText would add a blank line between them). */
@@ -96,6 +108,28 @@ async function main() {
       return t === 'Saturday\nIdeas for the weekend: hiking';
     });
     ok('a phone edit made while the agent was quit, and a Stickies edit meanwhile, are both kept');
+
+    console.log('== 7. pull to sync');
+    let sockets = 0;
+    p.on('websocket', () => sockets++);
+    await p.getByRole('button', { name: 'Done' }).click();
+    const openNote = async () => (await p.locator('.page-note:has(.ProseMirror)').boundingBox())!;
+    let box = await openNote();
+    // Sideways first: enough downward travel to sync, if a swipe could start a pull.
+    await drag(p, box.x + box.width / 2, box.y + 40, 200, 140);
+    await new Promise((r) => setTimeout(r, 800));
+    if (sockets) fail('a sideways swipe synced');
+    box = await openNote(); // the swipe may have moved to another note
+    await drag(p, box.x + box.width / 2, box.y + 40, 0, 220, async () => {
+      if (!(await shows(p, 'Release to sync'))) fail('no "Release to sync" while pulling down a note');
+    });
+    await waitFor('a fresh connection after pulling down a note', 10, async () => sockets === 1 && (await pageText(p)).includes('hiking'));
+    await waitFor('the pull to finish', 10, async () => !(await shows(p, 'Syncing…')));
+    await p.getByRole('button', { name: 'Show all notes' }).click();
+    const grid = (await p.locator('.grid').boundingBox())!;
+    await drag(p, grid.x + grid.width / 2, grid.y + 40, 0, 220);
+    await waitFor('a fresh connection after pulling down the grid', 10, async () => sockets === 2);
+    ok('pulling down on a note or the grid syncs now; a sideways swipe doesn\'t');
   } finally {
     await browser.close();
   }

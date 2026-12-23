@@ -23,6 +23,8 @@ public struct AgentStatus: Codable, Equatable, Sendable {
     /// Edits from other devices waiting for Stickies to close (formatting, or text without
     /// Accessibility). Optional so older status files still load.
     public var waitingForStickies: Int?
+    /// Why they wait (WriteBack.WaitReason raw values), for the menu.
+    public var waitingReasons: [String]?
     /// The developer "Dry run" switch is on: nothing is written into Stickies.
     public var dryRun: Bool?
 
@@ -55,6 +57,10 @@ public actor Agent {
     /// Whether the last scan ran without the index (a Mac that joined an existing account waits for it).
     private var waitingForIndex = false
     private var waitingWrites = 0
+    private var waitingReasons: Set<WriteBack.WaitReason> = []
+    /// Whether `waitingWrites` was counted in a dry run: after the switch flips, it means nothing
+    /// until the next write pass (which a pause, say, can hold off).
+    private var waitingCountedInDryRun = false
     private var writeRetry: Task<Void, Never>?
     private var idleCycle: Task<Void, Never>?
     private var cycling = false
@@ -155,6 +161,8 @@ public actor Agent {
     private func writeIntoStickies() async {
         guard let r = try? await writeBack.run(engine: engine) else { return }
         waitingWrites = r.waiting
+        waitingReasons = r.reasons
+        waitingCountedInDryRun = WriteBack.isDryRun(paths)
         if r.needsScan { rescanRequested = true }
         if r.deferred > 0 { retryWrites(after: 2) }
         // Check that Stickies saved what was typed in, or plan it again (SyncEngine.unconfirmedTimeout).
@@ -208,7 +216,7 @@ public actor Agent {
     /// §4.4 B). Quitting saves Stickies' own unsaved changes first; the scan merges them before
     /// anything is written. If Stickies doesn't quit within a few seconds, nothing is written.
     public func applyWaitingNow() async {
-        guard !cycling, waitingWrites > 0, canWriteNow else { return }
+        guard !cycling, waitingWrites > 0, canWriteNow, !WriteBack.isDryRun(paths) else { return }
         cycling = true
         defer { cycling = false }
         let app = writeBack.app
@@ -299,13 +307,17 @@ public actor Agent {
         }
         if permissions?.stickiesData != .ok && permissions != nil { state = "needsPermissions"; detail = permissions?.fix }
         if let pausedUntil, pausedUntil > Date() { state = "paused" }
+        let dryRun = WriteBack.isDryRun(paths)
+        let waitingKnown = dryRun == waitingCountedInDryRun
         return AgentStatus(
             version: Self.version, pid: ProcessInfo.processInfo.processIdentifier, updatedAt: Date(),
             server: config.serverURL.absoluteString, username: config.username, deviceId: config.deviceId,
             state: state, detail: detail, notes: s.notes, outbox: s.outbox,
             lastPushedAt: s.lastPushedAt, lastPulledAt: s.lastPulledAt, lastScanAt: lastScanAt,
             pendingBulkDeletion: s.pendingDeletion, recoveryKeyUnsaved: config.recoveryKeyUnsaved, permissions: permissions,
-            waitingForStickies: waitingWrites, dryRun: WriteBack.isDryRun(paths))
+            waitingForStickies: waitingKnown ? waitingWrites : nil,
+            waitingReasons: !waitingKnown || waitingReasons.isEmpty ? nil : waitingReasons.sorted().map(\.rawValue),
+            dryRun: dryRun)
     }
 
     public func publish() async {
