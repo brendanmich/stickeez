@@ -1,0 +1,44 @@
+name: Bug report
+description: Something doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Security problems go privately**: use Security → Report a vulnerability instead.
+        Never paste note text, passwords, invite codes, recovery keys, pairing codes or tokens here.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options: [Mac app, Phone app, Server, Setup scripts, Docs]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. …
+        2. …
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: macOS, iOS, Stickeez (`Stickeez version`), and how the server runs (Docker, Heroku, Node).
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: |
+        Output of `~/Applications/Stickeez.app/Contents/MacOS/Stickeez doctor --json` and `status --json`.
+        They contain no secrets or note text; remove your server address and username if you'd like.
+      render: json

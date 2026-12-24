@@ -1,6 +1,9 @@
 {
   "name": "stickeez",
   "private": true,
+  "description": "Sync macOS Stickies to your iPhone, end-to-end encrypted, through a server you host yourself",
+  "license": "Apache-2.0",
+  "repository": "github:brendanmich/stickeez",
   "type": "module",
   "packageManager": "pnpm@10.34.10",
   "engines": { "node": ">=24" },

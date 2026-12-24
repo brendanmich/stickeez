@@ -51,8 +51,8 @@ Checked on macOS 26.6.2 (Tahoe):
 ```
 ~/Library/Containers/com.apple.Stickies/Data/Library/Stickies/
 ├── .SavedStickiesState            # XML plist: array of per-note window state
-├── 3A60ABA4-….rtfd/TXT.rtf        # one RTFD bundle per note, named by UUID
-├── 6F0BF4CF-….rtfd/
+├── 2D4F8A13-….rtfd/TXT.rtf        # one RTFD bundle per note, named by UUID
+├── 7C21E9D0-….rtfd/
 └── …
 ```
 
@@ -60,7 +60,7 @@ Checked on macOS 26.6.2 (Tahoe):
 
 | Key | Example | Use |
 |---|---|---|
-| `UUID` | `8808FFB9-…` | Joins to the `.rtfd` bundle name. This is the stable note ID. |
+| `UUID` | `5B9E04A7-…` | Joins to the `.rtfd` bundle name. This is the stable note ID. |
 | `StickyColor` | `{Red, Green, Blue, Alpha}` | Note color. Map it to the 6 named Stickies colors. |
 | `Frame` | `{{1, 69}, {422, 1010}}` | Window frame in Cocoa screen coordinates. Used to match windows (§4.4). |
 | `ExpandedSize`, `ExpandFrameY` | | Collapsed or expanded state |

@@ -3,8 +3,9 @@
 - **Installing or updating Stickeez for someone:** follow [`docs/setup/LLM_SETUP.md`](docs/setup/LLM_SETUP.md)
   exactly. Never ask for, read or repeat passwords, invite codes, recovery keys or tokens, and never
   touch `~/Library/Containers/com.apple.Stickies`.
-- **Working on the code:** the design is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md);
-  decisions are in [`docs/adr/`](docs/adr/); the crypto spec is
+- **Working on the code:** read [`CONTRIBUTING.md`](CONTRIBUTING.md) first (never use the real
+  Stickies folder; use its sandbox). The map is [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md);
+  the design is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md); decisions are in [`docs/adr/`](docs/adr/); the crypto spec is
   [`docs/security/crypto.md`](docs/security/crypto.md).
   - Any text or styling people see follows [`docs/STYLEGUIDE.md`](docs/STYLEGUIDE.md).
   - TypeScript (server, shared packages): Node 24 (`nvm use`), pnpm 10. `pnpm test`, `pnpm typecheck`.

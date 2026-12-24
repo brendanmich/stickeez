@@ -1,8 +1,9 @@
 # Stickeez setup guide for AI assistants
 
 **Audience:** an AI coding assistant (Claude Code, Codex, Cursor, …) setting up Stickeez for a
-human who is present. Follow this guide exactly, in order. **Status: draft (Phase 3).** It
-covers the server, the Mac app and the phone app (read-only for now).
+human who is present. Follow this guide exactly, in order. **Status: draft, before v1.0.** It
+covers the server, the Mac app and the phone app. The same steps for people are in
+[server.md](server.md), [mac.md](mac.md) and [phone.md](phone.md).
 
 ## 0. Contract
 
@@ -127,8 +128,9 @@ Never ask for the pairing code; it gives the key to the notes to whoever enters 
 ## 5. Maintenance
 
 - **Update the Mac app:** `scripts/mac/update.sh --ref <release tag> --json`. It verifies the tag's
-  signature and keeps the keychain secrets. Never rebuild with `build.sh` alone for an installed
-  app.
+  signature and keeps the keychain secrets. Until signed release tags are published, ask the human
+  before using `git pull && scripts/mac/update.sh --allow-unsigned --json` instead: it builds
+  whatever is checked out, unverified. Never rebuild with `build.sh` alone for an installed app.
 - **Update the server:** `git pull && docker compose -f deploy/docker-compose.yml up -d --build`.
 - **Back up the server:**
   `docker compose -f deploy/docker-compose.yml run --rm -v "$PWD/backups:/backups" stickeez dist/cli.js backup /backups/stickeez-$(date +%F).db`.
